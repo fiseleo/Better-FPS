@@ -1,0 +1,23 @@
+# Better FPS
+
+A performance diagnostics and root-cause optimization mod for **Cities: Skylines II 1.7**.
+
+### Key Features (v1.0.0)
+- **Real-Time System and Frame Profiler**: Low-overhead Harmony transpiler on `Game.UpdateSystem.Update` separating **Vanilla ECS Systems** vs **Third-Party Mod Systems**, with phase totals, Avg/P95/Max/Spikes, and Markdown + JSON report export (`Logs/BetterFPS_Report_*.md`).
+- **High-Quality 100+ FPS Late-Game Mode**: Default `HighQuality100Fps` preset preserves volumetric clouds, atmospheric fog, SSAO, SSR, and crisp 2048px shadows while accelerating late-game mega-cities.
+- **Coprime Background Simulation Scaler**: Throttles non-movement background systems (pets, wildlife, statistics counters, wind, snow, tree growth; plus pollution and happiness under CPU load) using strides coprime to 16 (`1/3`, `1/5`) so zero ECS buckets starve. Never touches vehicle/pedestrian movement or pathfinding.
+- **50Hz Auxiliary Render and Audio Throttling**: Runs auxiliary audio, infoview colors, wind texture, and icon layout systems every other frame for invisible CPU savings at high refresh rates.
+- **Decoupled Frame-Budgeted Simulation Pacing**: Smoothly paces `SimulationSystem.OnUpdate` ticks across frames when CPU exceeds target frame time without freezing interpolation or breaking UI speed controls.
+- **PC-Hidden Engine Parameters and HDRP Pipeline Tuning**: Unlocks console-only `ExtraQualitySettings` (Shader Quality Tier and Shadow Cascade Split Count), exposes `RenderingSystem.shadowBias`, scales `CameraUpdateSystem.ShadowCascadeLevels`, disables `lodCrossFade` and 8x outlines MSAA, tunes HDRP Fog/Clouds/SSAO/SSR/DoF/MotionBlur/Terrain/Water, and adds 1-click best upscaler (DLSS 4 / FSR 4 / FSR 3 / XeSS 3) + VSync Off buttons.
+- **Adaptive FPS Governor**: Closed-loop hysteresis controller classifying `GpuBound` / `CpuRenderBound` / `CpuGameBound` / `Balanced` bottlenecks and dynamically adjusting LOD, shadow distance, shadow bias, culling, lights, post-FX, and `SimulationSystem.performancePreference`.
+- **VRAM and Stutter Guard**: Calibrates `BatchMeshSystem.memoryBudget` and `strictMemoryBudget` to GPU VRAM, pulses `forceMeshUnloading` only during sustained overruns with cooldown, and tunes Unity incremental GC time slicing.
+- **Root-Cause Engine Fixes**:
+  1. Fixes vanilla CS2's hardcoded `2048f` shadow resolution inside `RenderingSystem.GetShadowCullingData`.
+  2. Smart Motion Vector gating inside `RenderingSystem.GetMotionVectorsEnabled` (always keeps motion vectors ON when any temporal upscaler/TAA/MotionBlur/Reprojection is active).
+  3. Skips/throttles `WaterSystem.OnSimulateGPU` when paused or on skipped frames.
+  4. Zoom-out LOD taper and camera-motion LOD dip inside `BatchDataSystem.GetLevelOfDetail`.
+- **Bilingual UI**: In-game draggable FPS pill and 4-tab dashboard (`Overview`, `Profiler`, `Pipeline`, `Memory`) plus Options UI in both English (`en-US`) and Traditional Chinese (`zh-HANT`).
+
+### Compatibility and Source
+- Zero-dependency (bundles `0Harmony.dll`). Disabling the master toggle restores original engine settings cleanly.
+- GitHub: https://github.com/fiseleo/Better-FPS

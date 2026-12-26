@@ -1,0 +1,1399 @@
+using System;
+using System.Collections.Generic;
+
+namespace BetterFPS.Domain
+{
+    public enum PerformancePreset
+    {
+        Custom = 0,
+        Quality = 1,
+        Balanced = 2,
+        Performance = 3,
+        UltraFps = 4,
+        Target100Fps = 5,
+        HighQuality100Fps = 6
+    }
+
+    public enum UpscalerQualityChoice
+    {
+        Quality = 0,
+        Balanced = 1,
+        Performance = 2,
+        UltraPerformance = 3
+    }
+
+    public enum ShaderQualityTier
+    {
+        EngineDefault = 0,
+        High = 1,
+        Medium = 2,
+        Low = 3
+    }
+
+    public enum BottleneckKind
+    {
+        None = 0,
+        Balanced = 1,
+        GpuBound = 2,
+        CpuGameBound = 3,
+        CpuRenderBound = 4
+    }
+
+    public enum SimPreferenceOverride
+    {
+        KeepEngine = 0,
+        FrameRate = 1,
+        Balanced = 2,
+        SimulationSpeed = 3
+    }
+
+    public sealed class PresetProfile
+    {
+        public PerformancePreset Preset { get; set; }
+        public ShaderQualityTier ShaderQualityTier { get; set; }
+        public bool ForceDisableLodCrossFade { get; set; }
+        public float LodScaleMultiplier { get; set; }
+        public float ZoomOutLodTaper { get; set; }
+        public float CameraMotionLodDip { get; set; }
+        public int MaxLightCountOverride { get; set; }
+        public bool SmartDisableMotionVectors { get; set; }
+        public bool OverridePostProcessing { get; set; }
+        public bool DisableVolumetricClouds { get; set; }
+        public bool DisableVolumetricCloudShadows { get; set; }
+        public float VolumetricFogBudget { get; set; }
+        public bool DisableSsao { get; set; }
+        public bool SsaoHalfResolution { get; set; }
+        public int SsaoStepCount { get; set; }
+        public bool DisableSsr { get; set; }
+        public int SsrMaxRaySteps { get; set; }
+        public bool DisableTransparentSsr { get; set; }
+        public bool DisableDepthOfField { get; set; }
+        public bool DisableMotionBlur { get; set; }
+        public int TerrainFinalTessellation { get; set; }
+        public int TerrainTargetPatchSize { get; set; }
+        public bool DisableWaterFlow { get; set; }
+        public float WaterMaxTessellation { get; set; }
+        public bool DisableFoliageVfx { get; set; }
+        public bool DisableOutlinesMsaa { get; set; }
+        public int ShadowResolutionOverride { get; set; }
+        public bool DisableShadows { get; set; }
+        public int CascadeShadowSplitCount { get; set; }
+        public float ShadowDistanceScale { get; set; }
+        public int ShadowLodBias { get; set; }
+        public bool FixShadowCullingResolutionBug { get; set; }
+        public float ShadowCullingMultiplier { get; set; }
+        public float AltitudeShadowCullingBoost { get; set; }
+        public bool DisableTerrainCastShadows { get; set; }
+        public bool DecoupleSimForHighFps { get; set; }
+        public int SimPacerMaxInterval { get; set; }
+        public bool EnableLateGameSimThrottler { get; set; }
+        public int LateGameSimStride { get; set; }
+        public bool EnableHalfRateAuxRender { get; set; }
+        public int WaterGpuSimInterval { get; set; }
+        public bool PauseWaterGpuSimWhenPaused { get; set; }
+        public bool ThrottleNonCriticalVisualSystems { get; set; }
+        public bool DisableVSync { get; set; }
+        public UpscalerQualityChoice PreferredUpscalerQuality { get; set; }
+        public bool EnableAdaptiveGovernor { get; set; }
+        public int TargetFps { get; set; }
+        public float GovernorMinLod { get; set; }
+        public float GovernorMinShadowDistanceScale { get; set; }
+        public bool GovernorAllowSimPreferenceSwitch { get; set; }
+        public bool EnableVramMeshGuard { get; set; }
+        public bool StrictMeshMemoryBudget { get; set; }
+        public bool EnableIncrementalGcTuning { get; set; }
+        public float IncrementalGcTimeSliceMs { get; set; }
+    }
+
+    public static class PresetCatalog
+    {
+        public static PresetProfile GetPreset(PerformancePreset preset)
+        {
+            switch (preset)
+            {
+                case PerformancePreset.Quality:
+                    return new PresetProfile
+                    {
+                        Preset = PerformancePreset.Quality,
+                        ShaderQualityTier = ShaderQualityTier.High,
+                        ForceDisableLodCrossFade = true,
+                        LodScaleMultiplier = 1.0f,
+                        ZoomOutLodTaper = 0.12f,
+                        CameraMotionLodDip = 0.05f,
+                        MaxLightCountOverride = 6144,
+                        SmartDisableMotionVectors = true,
+                        OverridePostProcessing = false,
+                        DisableVolumetricClouds = false,
+                        DisableVolumetricCloudShadows = false,
+                        VolumetricFogBudget = 0.50f,
+                        DisableSsao = false,
+                        SsaoHalfResolution = false,
+                        SsaoStepCount = 12,
+                        DisableSsr = false,
+                        SsrMaxRaySteps = 48,
+                        DisableTransparentSsr = false,
+                        DisableDepthOfField = false,
+                        DisableMotionBlur = true,
+                        TerrainFinalTessellation = 4,
+                        TerrainTargetPatchSize = 12,
+                        DisableWaterFlow = false,
+                        WaterMaxTessellation = 8.0f,
+                        DisableFoliageVfx = false,
+                        DisableOutlinesMsaa = false,
+                        ShadowResolutionOverride = 0,
+                        DisableShadows = false,
+                        CascadeShadowSplitCount = 4,
+                        ShadowDistanceScale = 0.85f,
+                        ShadowLodBias = 0,
+                        FixShadowCullingResolutionBug = true,
+                        ShadowCullingMultiplier = 1.15f,
+                        AltitudeShadowCullingBoost = 0.35f,
+                        DisableTerrainCastShadows = false,
+                        DecoupleSimForHighFps = false,
+                        SimPacerMaxInterval = 1,
+                        EnableLateGameSimThrottler = false,
+                        LateGameSimStride = 1,
+                        EnableHalfRateAuxRender = false,
+                        WaterGpuSimInterval = 1,
+                        PauseWaterGpuSimWhenPaused = true,
+                        ThrottleNonCriticalVisualSystems = false,
+                        DisableVSync = true,
+                        PreferredUpscalerQuality = UpscalerQualityChoice.Quality,
+                        EnableAdaptiveGovernor = false,
+                        TargetFps = 60,
+                        GovernorMinLod = 0.45f,
+                        GovernorMinShadowDistanceScale = 0.45f,
+                        GovernorAllowSimPreferenceSwitch = false,
+                        EnableVramMeshGuard = true,
+                        StrictMeshMemoryBudget = false,
+                        EnableIncrementalGcTuning = true,
+                        IncrementalGcTimeSliceMs = 2.0f
+                    };
+
+                case PerformancePreset.Balanced:
+                    return new PresetProfile
+                    {
+                        Preset = PerformancePreset.Balanced,
+                        ShaderQualityTier = ShaderQualityTier.Medium,
+                        ForceDisableLodCrossFade = true,
+                        LodScaleMultiplier = 0.88f,
+                        ZoomOutLodTaper = 0.25f,
+                        CameraMotionLodDip = 0.12f,
+                        MaxLightCountOverride = 4096,
+                        SmartDisableMotionVectors = true,
+                        OverridePostProcessing = true,
+                        DisableVolumetricClouds = false,
+                        DisableVolumetricCloudShadows = true,
+                        VolumetricFogBudget = 0.33f,
+                        DisableSsao = false,
+                        SsaoHalfResolution = true,
+                        SsaoStepCount = 6,
+                        DisableSsr = false,
+                        SsrMaxRaySteps = 28,
+                        DisableTransparentSsr = true,
+                        DisableDepthOfField = true,
+                        DisableMotionBlur = true,
+                        TerrainFinalTessellation = 3,
+                        TerrainTargetPatchSize = 20,
+                        DisableWaterFlow = false,
+                        WaterMaxTessellation = 5.0f,
+                        DisableFoliageVfx = false,
+                        DisableOutlinesMsaa = false,
+                        ShadowResolutionOverride = 2048,
+                        DisableShadows = false,
+                        CascadeShadowSplitCount = 3,
+                        ShadowDistanceScale = 0.60f,
+                        ShadowLodBias = 1,
+                        FixShadowCullingResolutionBug = true,
+                        ShadowCullingMultiplier = 1.60f,
+                        AltitudeShadowCullingBoost = 0.65f,
+                        DisableTerrainCastShadows = true,
+                        DecoupleSimForHighFps = false,
+                        SimPacerMaxInterval = 2,
+                        EnableLateGameSimThrottler = true,
+                        LateGameSimStride = 3,
+                        EnableHalfRateAuxRender = true,
+                        WaterGpuSimInterval = 2,
+                        PauseWaterGpuSimWhenPaused = true,
+                        ThrottleNonCriticalVisualSystems = true,
+                        DisableVSync = true,
+                        PreferredUpscalerQuality = UpscalerQualityChoice.Quality,
+                        EnableAdaptiveGovernor = true,
+                        TargetFps = 60,
+                        GovernorMinLod = 0.35f,
+                        GovernorMinShadowDistanceScale = 0.35f,
+                        GovernorAllowSimPreferenceSwitch = true,
+                        EnableVramMeshGuard = true,
+                        StrictMeshMemoryBudget = true,
+                        EnableIncrementalGcTuning = true,
+                        IncrementalGcTimeSliceMs = 1.5f
+                    };
+
+                case PerformancePreset.Performance:
+                    return new PresetProfile
+                    {
+                        Preset = PerformancePreset.Performance,
+                        ShaderQualityTier = ShaderQualityTier.Medium,
+                        ForceDisableLodCrossFade = true,
+                        LodScaleMultiplier = 0.72f,
+                        ZoomOutLodTaper = 0.38f,
+                        CameraMotionLodDip = 0.18f,
+                        MaxLightCountOverride = 2048,
+                        SmartDisableMotionVectors = true,
+                        OverridePostProcessing = true,
+                        DisableVolumetricClouds = true,
+                        DisableVolumetricCloudShadows = true,
+                        VolumetricFogBudget = 0.166f,
+                        DisableSsao = false,
+                        SsaoHalfResolution = true,
+                        SsaoStepCount = 4,
+                        DisableSsr = true,
+                        SsrMaxRaySteps = 16,
+                        DisableTransparentSsr = true,
+                        DisableDepthOfField = true,
+                        DisableMotionBlur = true,
+                        TerrainFinalTessellation = 2,
+                        TerrainTargetPatchSize = 32,
+                        DisableWaterFlow = true,
+                        WaterMaxTessellation = 3.0f,
+                        DisableFoliageVfx = false,
+                        DisableOutlinesMsaa = true,
+                        ShadowResolutionOverride = 2048,
+                        DisableShadows = false,
+                        CascadeShadowSplitCount = 2,
+                        ShadowDistanceScale = 0.42f,
+                        ShadowLodBias = 2,
+                        FixShadowCullingResolutionBug = true,
+                        ShadowCullingMultiplier = 2.25f,
+                        AltitudeShadowCullingBoost = 1.0f,
+                        DisableTerrainCastShadows = true,
+                        DecoupleSimForHighFps = true,
+                        SimPacerMaxInterval = 2,
+                        EnableLateGameSimThrottler = true,
+                        LateGameSimStride = 3,
+                        EnableHalfRateAuxRender = true,
+                        WaterGpuSimInterval = 3,
+                        PauseWaterGpuSimWhenPaused = true,
+                        ThrottleNonCriticalVisualSystems = true,
+                        DisableVSync = true,
+                        PreferredUpscalerQuality = UpscalerQualityChoice.Balanced,
+                        EnableAdaptiveGovernor = true,
+                        TargetFps = 60,
+                        GovernorMinLod = 0.25f,
+                        GovernorMinShadowDistanceScale = 0.25f,
+                        GovernorAllowSimPreferenceSwitch = true,
+                        EnableVramMeshGuard = true,
+                        StrictMeshMemoryBudget = true,
+                        EnableIncrementalGcTuning = true,
+                        IncrementalGcTimeSliceMs = 1.0f
+                    };
+
+                case PerformancePreset.UltraFps:
+                    return new PresetProfile
+                    {
+                        Preset = PerformancePreset.UltraFps,
+                        ShaderQualityTier = ShaderQualityTier.Low,
+                        ForceDisableLodCrossFade = true,
+                        LodScaleMultiplier = 0.55f,
+                        ZoomOutLodTaper = 0.45f,
+                        CameraMotionLodDip = 0.22f,
+                        MaxLightCountOverride = 1024,
+                        SmartDisableMotionVectors = true,
+                        OverridePostProcessing = true,
+                        DisableVolumetricClouds = true,
+                        DisableVolumetricCloudShadows = true,
+                        VolumetricFogBudget = 0.0f,
+                        DisableSsao = true,
+                        SsaoHalfResolution = true,
+                        SsaoStepCount = 2,
+                        DisableSsr = true,
+                        SsrMaxRaySteps = 8,
+                        DisableTransparentSsr = true,
+                        DisableDepthOfField = true,
+                        DisableMotionBlur = true,
+                        TerrainFinalTessellation = 2,
+                        TerrainTargetPatchSize = 48,
+                        DisableWaterFlow = true,
+                        WaterMaxTessellation = 1.5f,
+                        DisableFoliageVfx = true,
+                        DisableOutlinesMsaa = true,
+                        ShadowResolutionOverride = 1024,
+                        DisableShadows = false,
+                        CascadeShadowSplitCount = 2,
+                        ShadowDistanceScale = 0.28f,
+                        ShadowLodBias = 3,
+                        FixShadowCullingResolutionBug = true,
+                        ShadowCullingMultiplier = 3.0f,
+                        AltitudeShadowCullingBoost = 1.4f,
+                        DisableTerrainCastShadows = true,
+                        DecoupleSimForHighFps = true,
+                        SimPacerMaxInterval = 4,
+                        EnableLateGameSimThrottler = true,
+                        LateGameSimStride = 5,
+                        EnableHalfRateAuxRender = true,
+                        WaterGpuSimInterval = 4,
+                        PauseWaterGpuSimWhenPaused = true,
+                        ThrottleNonCriticalVisualSystems = true,
+                        DisableVSync = true,
+                        PreferredUpscalerQuality = UpscalerQualityChoice.Performance,
+                        EnableAdaptiveGovernor = true,
+                        TargetFps = 90,
+                        GovernorMinLod = 0.20f,
+                        GovernorMinShadowDistanceScale = 0.20f,
+                        GovernorAllowSimPreferenceSwitch = true,
+                        EnableVramMeshGuard = true,
+                        StrictMeshMemoryBudget = true,
+                        EnableIncrementalGcTuning = true,
+                        IncrementalGcTimeSliceMs = 0.75f
+                    };
+
+                case PerformancePreset.Target100Fps:
+                    return new PresetProfile
+                    {
+                        Preset = PerformancePreset.Target100Fps,
+                        ShaderQualityTier = ShaderQualityTier.Low,
+                        ForceDisableLodCrossFade = true,
+                        LodScaleMultiplier = 0.48f,
+                        ZoomOutLodTaper = 0.45f,
+                        CameraMotionLodDip = 0.25f,
+                        MaxLightCountOverride = 1024,
+                        SmartDisableMotionVectors = true,
+                        OverridePostProcessing = true,
+                        DisableVolumetricClouds = true,
+                        DisableVolumetricCloudShadows = true,
+                        VolumetricFogBudget = 0.0f,
+                        DisableSsao = true,
+                        SsaoHalfResolution = true,
+                        SsaoStepCount = 2,
+                        DisableSsr = true,
+                        SsrMaxRaySteps = 4,
+                        DisableTransparentSsr = true,
+                        DisableDepthOfField = true,
+                        DisableMotionBlur = true,
+                        TerrainFinalTessellation = 2,
+                        TerrainTargetPatchSize = 48,
+                        DisableWaterFlow = true,
+                        WaterMaxTessellation = 0.0f,
+                        DisableFoliageVfx = true,
+                        DisableOutlinesMsaa = true,
+                        ShadowResolutionOverride = 1024,
+                        DisableShadows = false,
+                        CascadeShadowSplitCount = 2,
+                        ShadowDistanceScale = 0.25f,
+                        ShadowLodBias = 3,
+                        FixShadowCullingResolutionBug = true,
+                        ShadowCullingMultiplier = 3.0f,
+                        AltitudeShadowCullingBoost = 1.5f,
+                        DisableTerrainCastShadows = true,
+                        DecoupleSimForHighFps = true,
+                        SimPacerMaxInterval = 4,
+                        EnableLateGameSimThrottler = true,
+                        LateGameSimStride = 5,
+                        EnableHalfRateAuxRender = true,
+                        WaterGpuSimInterval = 4,
+                        PauseWaterGpuSimWhenPaused = true,
+                        ThrottleNonCriticalVisualSystems = true,
+                        DisableVSync = true,
+                        PreferredUpscalerQuality = UpscalerQualityChoice.Performance,
+                        EnableAdaptiveGovernor = true,
+                        TargetFps = 110,
+                        GovernorMinLod = 0.16f,
+                        GovernorMinShadowDistanceScale = 0.20f,
+                        GovernorAllowSimPreferenceSwitch = true,
+                        EnableVramMeshGuard = true,
+                        StrictMeshMemoryBudget = true,
+                        EnableIncrementalGcTuning = true,
+                        IncrementalGcTimeSliceMs = 0.75f
+                    };
+
+                case PerformancePreset.HighQuality100Fps:
+                    return new PresetProfile
+                    {
+                        Preset = PerformancePreset.HighQuality100Fps,
+                        ShaderQualityTier = ShaderQualityTier.Medium,
+                        ForceDisableLodCrossFade = true,
+                        LodScaleMultiplier = 0.78f,
+                        ZoomOutLodTaper = 0.28f,
+                        CameraMotionLodDip = 0.14f,
+                        MaxLightCountOverride = 3072,
+                        SmartDisableMotionVectors = true,
+                        OverridePostProcessing = true,
+                        DisableVolumetricClouds = false,
+                        DisableVolumetricCloudShadows = true,
+                        VolumetricFogBudget = 0.25f,
+                        DisableSsao = false,
+                        SsaoHalfResolution = true,
+                        SsaoStepCount = 6,
+                        DisableSsr = false,
+                        SsrMaxRaySteps = 18,
+                        DisableTransparentSsr = true,
+                        DisableDepthOfField = true,
+                        DisableMotionBlur = true,
+                        TerrainFinalTessellation = 3,
+                        TerrainTargetPatchSize = 24,
+                        DisableWaterFlow = false,
+                        WaterMaxTessellation = 3.5f,
+                        DisableFoliageVfx = false,
+                        DisableOutlinesMsaa = true,
+                        ShadowResolutionOverride = 2048,
+                        DisableShadows = false,
+                        CascadeShadowSplitCount = 3,
+                        ShadowDistanceScale = 0.55f,
+                        ShadowLodBias = 2,
+                        FixShadowCullingResolutionBug = true,
+                        ShadowCullingMultiplier = 2.0f,
+                        AltitudeShadowCullingBoost = 1.0f,
+                        DisableTerrainCastShadows = true,
+                        DecoupleSimForHighFps = true,
+                        SimPacerMaxInterval = 4,
+                        EnableLateGameSimThrottler = true,
+                        LateGameSimStride = 3,
+                        EnableHalfRateAuxRender = true,
+                        WaterGpuSimInterval = 3,
+                        PauseWaterGpuSimWhenPaused = true,
+                        ThrottleNonCriticalVisualSystems = true,
+                        DisableVSync = true,
+                        PreferredUpscalerQuality = UpscalerQualityChoice.Balanced,
+                        EnableAdaptiveGovernor = true,
+                        TargetFps = 105,
+                        GovernorMinLod = 0.42f,
+                        GovernorMinShadowDistanceScale = 0.35f,
+                        GovernorAllowSimPreferenceSwitch = true,
+                        EnableVramMeshGuard = true,
+                        StrictMeshMemoryBudget = true,
+                        EnableIncrementalGcTuning = true,
+                        IncrementalGcTimeSliceMs = 1.0f
+                    };
+
+                default:
+                    return GetPreset(PerformancePreset.HighQuality100Fps);
+            }
+        }
+    }
+
+    public static class MathUtil
+    {
+        public static float Clamp(float value, float min, float max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        public static double Clamp(double value, double min, double max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        public static int Clamp(int value, int min, int max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+    }
+
+    public static class ShadowCullingMath
+    {
+        public static void ComputeCorrectedShadowCulling(
+            float actualShadowResolution,
+            float baseHeightThreshold,
+            float baseVolumeThreshold,
+            float multiplier,
+            float cameraHeightNormalized,
+            float altitudeBoost,
+            out float outResolution,
+            out float outHeightThreshold,
+            out float outVolumeThreshold)
+        {
+            outResolution = actualShadowResolution > 0f
+                ? MathUtil.Clamp(actualShadowResolution, 512f, 8192f)
+                : 2048f;
+
+            float safeMult = MathUtil.Clamp(multiplier, 0.5f, 8.0f);
+            float safeAlt = MathUtil.Clamp(cameraHeightNormalized, 0f, 1f);
+            float safeBoost = MathUtil.Clamp(altitudeBoost, 0f, 4.0f);
+            float combined = safeMult * (1f + safeAlt * safeBoost);
+
+            outHeightThreshold = Math.Max(0.25f, baseHeightThreshold) * combined;
+            outVolumeThreshold = Math.Max(0.25f, baseVolumeThreshold) * combined;
+        }
+    }
+
+    public static class MotionVectorPolicy
+    {
+        public static bool ShouldEnableMotionVectors(
+            bool smartDisableEnabled,
+            bool isUpscalerActive,
+            bool isTaaActive,
+            bool isMotionBlurEnabled,
+            bool isVolumetricReprojectionActive)
+        {
+            if (!smartDisableEnabled)
+                return true;
+
+            if (isUpscalerActive || isTaaActive || isMotionBlurEnabled || isVolumetricReprojectionActive)
+                return true;
+
+            return false;
+        }
+    }
+
+    public static class LodCurveMath
+    {
+        public static float ComputeEffectiveLod(
+            float vanillaLod,
+            float userMultiplier,
+            float governorLodScale,
+            float cameraZoom,
+            float cameraSpeedMetersPerSec,
+            float zoomTaperStrength,
+            float motionDipStrength,
+            float minLod)
+        {
+            float clampedMin = MathUtil.Clamp(minLod, 0.10f, 0.90f);
+            float zoomNorm = MathUtil.Clamp((cameraZoom - 120f) / 1600f, 0f, 1f);
+            float zoomFactor = 1f - zoomNorm * MathUtil.Clamp(zoomTaperStrength, 0f, 0.70f);
+
+            float speedNorm = MathUtil.Clamp((cameraSpeedMetersPerSec - 15f) / 180f, 0f, 1f);
+            float motionFactor = 1f - speedNorm * MathUtil.Clamp(motionDipStrength, 0f, 0.50f);
+
+            float combined = vanillaLod
+                * MathUtil.Clamp(userMultiplier, 0.20f, 1.50f)
+                * MathUtil.Clamp(governorLodScale, 0.20f, 1.0f)
+                * zoomFactor
+                * motionFactor;
+
+            return MathUtil.Clamp(combined, clampedMin, 1.0f);
+        }
+    }
+
+    /// <summary>
+    /// Ensures background ECS system throttling uses strides coprime to 16 (1, 3, or 5)
+    /// so 16-bucketed simulation systems visit every bucket evenly with zero starvation.
+    /// </summary>
+    public static class CoprimeThrottlePolicy
+    {
+        public static int NormalizeCoprimeStride(int requested)
+        {
+            if (requested <= 1) return 1;
+            if (requested <= 3) return 3;
+            return 5;
+        }
+
+        public static bool ShouldSkipInvocation(long invocationIndex, int stride)
+        {
+            int safe = NormalizeCoprimeStride(stride);
+            if (safe <= 1) return false;
+            return (invocationIndex % safe) != 0;
+        }
+    }
+
+    public struct SimPacerInput
+    {
+        public bool Enabled;
+        public float TargetFps;
+        public float CpuMainMs;
+        public float SelectedSpeed;
+        public int MaxInterval;
+    }
+
+    public struct SimPacerDecision
+    {
+        public bool SkipThisFrame;
+        public bool CapToSingleTick;
+        public int CurrentInterval;
+    }
+
+    /// <summary>
+    /// Decouples heavy SimulationSystem ticks from the render frame rate so 100+ FPS
+    /// (<= 10 ms/frame) remains reachable even when simulation ticks exceed 10 ms on 6-core CPUs.
+    /// </summary>
+    public sealed class SimulationPacerCore
+    {
+        private const float EmaAlpha = 0.20f;
+        private const int EscalateFrames = 4;
+        private const int RecoverFrames = 20;
+
+        private bool _initialized;
+        private float _emaCpuMain;
+        private int _overStreak;
+        private int _underStreak;
+        private int _currentInterval = 1;
+        private long _frameCounter;
+
+        public void Reset()
+        {
+            _initialized = false;
+            _emaCpuMain = 0f;
+            _overStreak = 0;
+            _underStreak = 0;
+            _currentInterval = 1;
+            _frameCounter = 0;
+        }
+
+        public SimPacerDecision Step(in SimPacerInput input)
+        {
+            if (!input.Enabled || input.SelectedSpeed <= 0.0001f)
+            {
+                _currentInterval = 1;
+                _overStreak = 0;
+                _underStreak = 0;
+                return new SimPacerDecision { SkipThisFrame = false, CapToSingleTick = false, CurrentInterval = 1 };
+            }
+
+            int maxInterval = MathUtil.Clamp(input.MaxInterval, 1, 6);
+            if (_currentInterval > maxInterval)
+                _currentInterval = maxInterval;
+
+            float cpuMs = Math.Max(0f, input.CpuMainMs);
+            if (!_initialized)
+            {
+                _emaCpuMain = cpuMs;
+                _initialized = true;
+            }
+            else if (cpuMs > 0f)
+            {
+                _emaCpuMain += (cpuMs - _emaCpuMain) * EmaAlpha;
+            }
+
+            float targetFps = MathUtil.Clamp(input.TargetFps, 30f, 240f);
+            float targetMs = 1000f / targetFps;
+
+            if (_emaCpuMain > targetMs * 0.95f)
+            {
+                _overStreak++;
+                _underStreak = 0;
+                if (_overStreak >= EscalateFrames && _currentInterval < maxInterval)
+                {
+                    _currentInterval++;
+                    _overStreak = 0;
+                }
+            }
+            else if (_emaCpuMain > 0f && _emaCpuMain < targetMs * 0.75f)
+            {
+                _underStreak++;
+                _overStreak = 0;
+                if (_underStreak >= RecoverFrames && _currentInterval > 1)
+                {
+                    _currentInterval--;
+                    _underStreak = 0;
+                }
+            }
+            else
+            {
+                _overStreak = Math.Max(0, _overStreak - 1);
+                _underStreak = Math.Max(0, _underStreak - 1);
+            }
+
+            if (_currentInterval > 1)
+            {
+                long f = ++_frameCounter;
+                bool skip = (f % _currentInterval) != 0;
+                return new SimPacerDecision
+                {
+                    SkipThisFrame = skip,
+                    CapToSingleTick = !skip,
+                    CurrentInterval = _currentInterval
+                };
+            }
+
+            bool cap = _emaCpuMain > targetMs * 0.85f && input.SelectedSpeed > 1.01f;
+            return new SimPacerDecision
+            {
+                SkipThisFrame = false,
+                CapToSingleTick = cap,
+                CurrentInterval = 1
+            };
+        }
+    }
+
+    public struct GovernorInput
+    {
+        public float TargetFps;
+        public float CpuMainMs;
+        public float CpuGameMs;
+        public float CpuRenderMs;
+        public float GpuMs;
+        public float MinLodScale;
+        public float MinShadowDistanceScale;
+        public bool Enabled;
+    }
+
+    public struct GovernorOutput
+    {
+        public BottleneckKind Bottleneck;
+        public float SmoothedCpuMainMs;
+        public float SmoothedCpuGameMs;
+        public float SmoothedCpuRenderMs;
+        public float SmoothedGpuMs;
+        public float LodScale;
+        public float ShadowDistanceScale;
+        public float ShadowCullingBoost;
+        public int ShadowBiasDelta;
+        public float PostFxScale;
+        public float LightCountScale;
+        public int WaterIntervalDelta;
+        public bool RequestFrameRateSimPreference;
+        public int OverBudgetStreak;
+        public int UnderBudgetStreak;
+    }
+
+    public sealed class AdaptiveFpsGovernorCore
+    {
+        private const float EmaAlpha = 0.15f;
+        private const int OverBudgetTriggerFrames = 6;
+        private const int UnderBudgetRecoverFrames = 24;
+        private const float OverBudgetRatio = 1.05f;
+        private const float UnderBudgetRatio = 0.86f;
+
+        private bool _initialized;
+        private float _emaCpuMain;
+        private float _emaCpuGame;
+        private float _emaCpuRender;
+        private float _emaGpu;
+
+        private int _overBudgetFrames;
+        private int _underBudgetFrames;
+
+        private float _lodScale = 1.0f;
+        private float _shadowDistanceScale = 1.0f;
+        private float _shadowCullingBoost = 1.0f;
+        private float _shadowBiasDeltaFloat = 0f;
+        private float _postFxScale = 1.0f;
+        private float _lightCountScale = 1.0f;
+        private float _waterIntervalDeltaFloat = 0f;
+        private bool _requestFrameRateSimPref;
+        private BottleneckKind _lastBottleneck = BottleneckKind.None;
+
+        public void Reset()
+        {
+            _initialized = false;
+            _emaCpuMain = 0f;
+            _emaCpuGame = 0f;
+            _emaCpuRender = 0f;
+            _emaGpu = 0f;
+            _overBudgetFrames = 0;
+            _underBudgetFrames = 0;
+            _lodScale = 1.0f;
+            _shadowDistanceScale = 1.0f;
+            _shadowCullingBoost = 1.0f;
+            _shadowBiasDeltaFloat = 0f;
+            _postFxScale = 1.0f;
+            _lightCountScale = 1.0f;
+            _waterIntervalDeltaFloat = 0f;
+            _requestFrameRateSimPref = false;
+            _lastBottleneck = BottleneckKind.None;
+        }
+
+        public GovernorOutput Step(in GovernorInput input)
+        {
+            if (!input.Enabled)
+            {
+                Reset();
+                return CurrentOutput();
+            }
+
+            float targetFps = MathUtil.Clamp(input.TargetFps, 20f, 240f);
+            float targetMs = 1000f / targetFps;
+
+            float cpuMain = Math.Max(0f, input.CpuMainMs);
+            float cpuGame = Math.Max(0f, input.CpuGameMs);
+            float cpuRender = Math.Max(0f, input.CpuRenderMs);
+            float gpu = Math.Max(0f, input.GpuMs);
+
+            if (cpuMain <= 0f && (cpuGame > 0f || cpuRender > 0f))
+            {
+                cpuMain = cpuGame + cpuRender;
+            }
+
+            if (!_initialized)
+            {
+                _emaCpuMain = cpuMain;
+                _emaCpuGame = cpuGame;
+                _emaCpuRender = cpuRender;
+                _emaGpu = gpu;
+                _initialized = true;
+            }
+            else
+            {
+                _emaCpuMain += (cpuMain - _emaCpuMain) * EmaAlpha;
+                _emaCpuGame += (cpuGame - _emaCpuGame) * EmaAlpha;
+                _emaCpuRender += (cpuRender - _emaCpuRender) * EmaAlpha;
+                _emaGpu += (gpu - _emaGpu) * EmaAlpha;
+            }
+
+            float minLod = MathUtil.Clamp(input.MinLodScale, 0.20f, 1.0f);
+            float minShadow = MathUtil.Clamp(input.MinShadowDistanceScale, 0.20f, 1.0f);
+
+            BottleneckKind kind = ClassifyBottleneck(_emaCpuMain, _emaCpuGame, _emaCpuRender, _emaGpu);
+            _lastBottleneck = kind;
+
+            float bottleneckMs = Math.Max(_emaCpuMain, _emaGpu);
+            if (bottleneckMs > targetMs * OverBudgetRatio)
+            {
+                _overBudgetFrames++;
+                _underBudgetFrames = 0;
+
+                if (_overBudgetFrames >= OverBudgetTriggerFrames)
+                {
+                    float severity = MathUtil.Clamp((bottleneckMs / targetMs) - 1.0f, 0.05f, 1.0f);
+                    ApplyTightening(kind, severity, minLod, minShadow);
+                    _overBudgetFrames = 0;
+                }
+            }
+            else if (bottleneckMs > 0f && bottleneckMs < targetMs * UnderBudgetRatio)
+            {
+                _underBudgetFrames++;
+                _overBudgetFrames = 0;
+
+                if (_underBudgetFrames >= UnderBudgetRecoverFrames)
+                {
+                    ApplyRecovery();
+                    _underBudgetFrames = 0;
+                }
+            }
+            else
+            {
+                _overBudgetFrames = Math.Max(0, _overBudgetFrames - 1);
+                _underBudgetFrames = Math.Max(0, _underBudgetFrames - 1);
+            }
+
+            return CurrentOutput();
+        }
+
+        public static BottleneckKind ClassifyBottleneck(float cpuMainMs, float cpuGameMs, float cpuRenderMs, float gpuMs)
+        {
+            if (cpuMainMs <= 0.01f && gpuMs <= 0.01f)
+                return BottleneckKind.None;
+
+            if (gpuMs > cpuMainMs * 1.08f)
+                return BottleneckKind.GpuBound;
+
+            if (cpuRenderMs >= 9.0f && cpuMainMs >= gpuMs * 0.92f)
+                return BottleneckKind.CpuRenderBound;
+
+            if (cpuMainMs >= gpuMs * 0.95f && cpuGameMs > cpuRenderMs * 1.25f)
+                return BottleneckKind.CpuGameBound;
+
+            return BottleneckKind.Balanced;
+        }
+
+        private void ApplyTightening(BottleneckKind kind, float severity, float minLod, float minShadow)
+        {
+            float step = 0.04f + severity * 0.06f;
+
+            switch (kind)
+            {
+                case BottleneckKind.GpuBound:
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.85f, minLod, 1.0f);
+                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step * 1.15f, minShadow, 1.0f);
+                    _postFxScale = MathUtil.Clamp(_postFxScale - step * 1.25f, 0.30f, 1.0f);
+                    break;
+
+                case BottleneckKind.CpuRenderBound:
+                    _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat + 0.5f + severity * 0.5f, 0f, 2.0f);
+                    _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost + step * 2.5f, 1.0f, 2.5f);
+                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step, minShadow, 1.0f);
+                    _lightCountScale = MathUtil.Clamp(_lightCountScale - step * 1.5f, 0.25f, 1.0f);
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.80f, minLod, 1.0f);
+                    break;
+
+                case BottleneckKind.CpuGameBound:
+                    _requestFrameRateSimPref = true;
+                    _waterIntervalDeltaFloat = MathUtil.Clamp(_waterIntervalDeltaFloat + 0.5f + severity * 0.5f, 0f, 3.0f);
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.45f, minLod, 1.0f);
+                    _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat + 0.35f, 0f, 2.0f);
+                    break;
+
+                default:
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.6f, minLod, 1.0f);
+                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step * 0.6f, minShadow, 1.0f);
+                    _postFxScale = MathUtil.Clamp(_postFxScale - step * 0.6f, 0.35f, 1.0f);
+                    _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost + step, 1.0f, 2.0f);
+                    break;
+            }
+        }
+
+        private void ApplyRecovery()
+        {
+            _lodScale = MathUtil.Clamp(_lodScale + 0.03f, 0.20f, 1.0f);
+            _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale + 0.03f, 0.20f, 1.0f);
+            _postFxScale = MathUtil.Clamp(_postFxScale + 0.04f, 0.30f, 1.0f);
+            _lightCountScale = MathUtil.Clamp(_lightCountScale + 0.05f, 0.25f, 1.0f);
+            _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost - 0.08f, 1.0f, 2.5f);
+            _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat - 0.25f, 0f, 2.0f);
+            _waterIntervalDeltaFloat = MathUtil.Clamp(_waterIntervalDeltaFloat - 0.25f, 0f, 3.0f);
+
+            if (_lodScale >= 0.98f && _shadowDistanceScale >= 0.98f && _waterIntervalDeltaFloat <= 0.01f)
+            {
+                _requestFrameRateSimPref = false;
+            }
+        }
+
+        private GovernorOutput CurrentOutput()
+        {
+            return new GovernorOutput
+            {
+                Bottleneck = _lastBottleneck,
+                SmoothedCpuMainMs = _emaCpuMain,
+                SmoothedCpuGameMs = _emaCpuGame,
+                SmoothedCpuRenderMs = _emaCpuRender,
+                SmoothedGpuMs = _emaGpu,
+                LodScale = _lodScale,
+                ShadowDistanceScale = _shadowDistanceScale,
+                ShadowCullingBoost = _shadowCullingBoost,
+                ShadowBiasDelta = (int)Math.Round(_shadowBiasDeltaFloat),
+                PostFxScale = _postFxScale,
+                LightCountScale = _lightCountScale,
+                WaterIntervalDelta = (int)Math.Round(_waterIntervalDeltaFloat),
+                RequestFrameRateSimPreference = _requestFrameRateSimPref,
+                OverBudgetStreak = _overBudgetFrames,
+                UnderBudgetStreak = _underBudgetFrames
+            };
+        }
+    }
+
+    public struct MemoryGuardDecision
+    {
+        public bool ShouldPulseMeshUnload;
+        public bool HighRamPressure;
+        public bool HighMeshPressure;
+        public int PulseCount;
+    }
+
+    public sealed class MemoryGuardCore
+    {
+        private const double OverBudgetDurationSec = 3.0;
+        private const double PulseDurationSec = 2.0;
+        private const double CooldownSec = 15.0;
+
+        private double _overBudgetSinceSec = -1.0;
+        private double _pulseStartedAtSec = -1.0;
+        private double _lastPulseEndedAtSec = -1000.0;
+        private bool _pulsing;
+        private int _pulseCount;
+
+        public void Reset()
+        {
+            _overBudgetSinceSec = -1.0;
+            _pulseStartedAtSec = -1.0;
+            _lastPulseEndedAtSec = -1000.0;
+            _pulsing = false;
+            _pulseCount = 0;
+        }
+
+        public static int GetRecommendedMeshBudgetMb(int vramMb)
+        {
+            if (vramMb <= 6144) return 512;
+            if (vramMb <= 8192) return 768;
+            if (vramMb <= 12288) return 1024;
+            if (vramMb <= 16384) return 1536;
+            return 2048;
+        }
+
+        public MemoryGuardDecision EvaluatePressure(
+            double meshUsedMb,
+            double meshBudgetMb,
+            double systemRamUsedMb,
+            double systemRamTotalMb,
+            double elapsedSeconds)
+        {
+            bool highRam = systemRamTotalMb > 0.0 && (systemRamUsedMb / systemRamTotalMb) >= 0.85;
+            bool meshOver = meshBudgetMb > 0.0 && meshUsedMb > meshBudgetMb * 1.12;
+            bool meshRecovered = meshBudgetMb > 0.0 && meshUsedMb <= meshBudgetMb * 0.95;
+
+            if (_pulsing)
+            {
+                if (meshRecovered || (elapsedSeconds - _pulseStartedAtSec) >= PulseDurationSec)
+                {
+                    _pulsing = false;
+                    _lastPulseEndedAtSec = elapsedSeconds;
+                    _overBudgetSinceSec = -1.0;
+                }
+            }
+            else if (meshOver)
+            {
+                if (_overBudgetSinceSec < 0.0)
+                {
+                    _overBudgetSinceSec = elapsedSeconds;
+                }
+
+                bool sustained = (elapsedSeconds - _overBudgetSinceSec) >= OverBudgetDurationSec;
+                bool cooldownOk = (elapsedSeconds - _lastPulseEndedAtSec) >= CooldownSec;
+                if (sustained && cooldownOk)
+                {
+                    _pulsing = true;
+                    _pulseStartedAtSec = elapsedSeconds;
+                    _pulseCount++;
+                }
+            }
+            else
+            {
+                _overBudgetSinceSec = -1.0;
+            }
+
+            return new MemoryGuardDecision
+            {
+                ShouldPulseMeshUnload = _pulsing,
+                HighRamPressure = highRam,
+                HighMeshPressure = meshOver,
+                PulseCount = _pulseCount
+            };
+        }
+    }
+
+    public sealed class SystemProfileEntry
+    {
+        public string FullTypeName { get; set; }
+        public string ShortName { get; set; }
+        public string AssemblyName { get; set; }
+        public string PhaseName { get; set; }
+        public bool IsModSystem { get; set; }
+        public int SampleCount { get; set; }
+        public double AvgMs { get; set; }
+        public double P95Ms { get; set; }
+        public double MaxMs { get; set; }
+        public int SpikeCount { get; set; }
+        public double LastMs { get; set; }
+    }
+
+    public sealed class PhaseProfileSummary
+    {
+        public string PhaseName { get; set; }
+        public double TotalAvgMs { get; set; }
+        public int SystemCount { get; set; }
+    }
+
+    public sealed class ProfilerSnapshot
+    {
+        public List<SystemProfileEntry> TopVanilla { get; set; }
+        public List<SystemProfileEntry> TopMods { get; set; }
+        public List<PhaseProfileSummary> PhaseTotals { get; set; }
+        public int TotalSpikes { get; set; }
+        public int TrackedSystemCount { get; set; }
+    }
+
+    public sealed class SystemProfilerAggregator
+    {
+        private const int SampleCapacity = 120;
+
+        private sealed class Slot
+        {
+            public string FullTypeName;
+            public string ShortName;
+            public string AssemblyName;
+            public string PhaseName;
+            public bool IsModSystem;
+            public readonly double[] Samples = new double[SampleCapacity];
+            public int WriteIndex;
+            public int Count;
+            public double MaxMs;
+            public double LastMs;
+            public int SpikeCount;
+        }
+
+        private readonly object _sync = new object();
+        private readonly List<Slot> _slots = new List<Slot>(256);
+        private readonly double[] _sortBuffer = new double[SampleCapacity];
+        private int _totalSpikes;
+
+        public static bool ClassifyIsModSystem(string assemblyName)
+        {
+            if (string.IsNullOrEmpty(assemblyName))
+                return false;
+
+            if (string.Equals(assemblyName, "Game", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (assemblyName.StartsWith("Colossal.", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (assemblyName.StartsWith("Unity.", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (assemblyName.StartsWith("UnityEngine", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (string.Equals(assemblyName, "mscorlib", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (assemblyName.StartsWith("System", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return true;
+        }
+
+        public int RegisterKey(string fullTypeName, string assemblyName, string phaseName)
+        {
+            lock (_sync)
+            {
+                string shortName = fullTypeName;
+                if (!string.IsNullOrEmpty(fullTypeName))
+                {
+                    int dot = fullTypeName.LastIndexOf('.');
+                    if (dot >= 0 && dot + 1 < fullTypeName.Length)
+                    {
+                        shortName = fullTypeName.Substring(dot + 1);
+                    }
+                }
+
+                var slot = new Slot
+                {
+                    FullTypeName = fullTypeName ?? string.Empty,
+                    ShortName = shortName ?? string.Empty,
+                    AssemblyName = assemblyName ?? string.Empty,
+                    PhaseName = phaseName ?? string.Empty,
+                    IsModSystem = ClassifyIsModSystem(assemblyName)
+                };
+                int index = _slots.Count;
+                _slots.Add(slot);
+                return index;
+            }
+        }
+
+        public void Record(int keyIndex, double durationMs, double spikeThresholdMs)
+        {
+            if (durationMs < 0.0 || double.IsNaN(durationMs) || double.IsInfinity(durationMs))
+                return;
+
+            lock (_sync)
+            {
+                if (keyIndex < 0 || keyIndex >= _slots.Count)
+                    return;
+
+                Slot slot = _slots[keyIndex];
+                slot.Samples[slot.WriteIndex] = durationMs;
+                slot.WriteIndex++;
+                if (slot.WriteIndex >= SampleCapacity)
+                    slot.WriteIndex = 0;
+                if (slot.Count < SampleCapacity)
+                    slot.Count++;
+
+                slot.LastMs = durationMs;
+                if (durationMs > slot.MaxMs)
+                    slot.MaxMs = durationMs;
+
+                if (spikeThresholdMs > 0.0 && durationMs >= spikeThresholdMs)
+                {
+                    slot.SpikeCount++;
+                    _totalSpikes++;
+                }
+            }
+        }
+
+        public void Reset()
+        {
+            lock (_sync)
+            {
+                for (int i = 0; i < _slots.Count; i++)
+                {
+                    Slot slot = _slots[i];
+                    Array.Clear(slot.Samples, 0, slot.Samples.Length);
+                    slot.WriteIndex = 0;
+                    slot.Count = 0;
+                    slot.MaxMs = 0.0;
+                    slot.LastMs = 0.0;
+                    slot.SpikeCount = 0;
+                }
+                _totalSpikes = 0;
+            }
+        }
+
+        public ProfilerSnapshot BuildSnapshot(int maxVanilla, int maxMods)
+        {
+            lock (_sync)
+            {
+                var vanilla = new List<SystemProfileEntry>(64);
+                var mods = new List<SystemProfileEntry>(32);
+                var phaseMap = new Dictionary<string, PhaseProfileSummary>(StringComparer.Ordinal);
+                int tracked = 0;
+
+                for (int i = 0; i < _slots.Count; i++)
+                {
+                    Slot slot = _slots[i];
+                    if (slot.Count == 0)
+                        continue;
+
+                    tracked++;
+                    double sum = 0.0;
+                    for (int s = 0; s < slot.Count; s++)
+                    {
+                        double v = slot.Samples[s];
+                        sum += v;
+                        _sortBuffer[s] = v;
+                    }
+                    double avg = sum / slot.Count;
+                    Array.Sort(_sortBuffer, 0, slot.Count);
+                    int p95Idx = (int)Math.Ceiling(slot.Count * 0.95) - 1;
+                    if (p95Idx < 0) p95Idx = 0;
+                    if (p95Idx >= slot.Count) p95Idx = slot.Count - 1;
+                    double p95 = _sortBuffer[p95Idx];
+
+                    var entry = new SystemProfileEntry
+                    {
+                        FullTypeName = slot.FullTypeName,
+                        ShortName = slot.ShortName,
+                        AssemblyName = slot.AssemblyName,
+                        PhaseName = slot.PhaseName,
+                        IsModSystem = slot.IsModSystem,
+                        SampleCount = slot.Count,
+                        AvgMs = avg,
+                        P95Ms = p95,
+                        MaxMs = slot.MaxMs,
+                        SpikeCount = slot.SpikeCount,
+                        LastMs = slot.LastMs
+                    };
+
+                    if (slot.IsModSystem)
+                        mods.Add(entry);
+                    else
+                        vanilla.Add(entry);
+
+                    if (!phaseMap.TryGetValue(slot.PhaseName, out PhaseProfileSummary summary))
+                    {
+                        summary = new PhaseProfileSummary { PhaseName = slot.PhaseName };
+                        phaseMap[slot.PhaseName] = summary;
+                    }
+                    summary.TotalAvgMs += avg;
+                    summary.SystemCount++;
+                }
+
+                vanilla.Sort(CompareByAvgDesc);
+                mods.Sort(CompareByAvgDesc);
+
+                if (maxVanilla > 0 && vanilla.Count > maxVanilla)
+                    vanilla.RemoveRange(maxVanilla, vanilla.Count - maxVanilla);
+                if (maxMods > 0 && mods.Count > maxMods)
+                    mods.RemoveRange(maxMods, mods.Count - maxMods);
+
+                var phases = new List<PhaseProfileSummary>(phaseMap.Values);
+                phases.Sort(ComparePhaseDesc);
+
+                return new ProfilerSnapshot
+                {
+                    TopVanilla = vanilla,
+                    TopMods = mods,
+                    PhaseTotals = phases,
+                    TotalSpikes = _totalSpikes,
+                    TrackedSystemCount = tracked
+                };
+            }
+        }
+
+        private static int CompareByAvgDesc(SystemProfileEntry a, SystemProfileEntry b)
+        {
+            int c = b.AvgMs.CompareTo(a.AvgMs);
+            if (c != 0) return c;
+            return b.P95Ms.CompareTo(a.P95Ms);
+        }
+
+        private static int ComparePhaseDesc(PhaseProfileSummary a, PhaseProfileSummary b)
+        {
+            return b.TotalAvgMs.CompareTo(a.TotalAvgMs);
+        }
+    }
+
+    public struct FrameStatsSummary
+    {
+        public int SampleCount;
+        public float AvgFps;
+        public float OnePercentLowFps;
+        public float AvgCpuMainMs;
+        public float AvgCpuGameMs;
+        public float AvgCpuRenderMs;
+        public float AvgGpuMs;
+        public float GpuBoundPercent;
+        public int SpikeCount;
+    }
+
+    public sealed class FrameStatsRingBuffer
+    {
+        private const int Capacity = 240;
+
+        private readonly float[] _cpuMain = new float[Capacity];
+        private readonly float[] _cpuGame = new float[Capacity];
+        private readonly float[] _cpuRender = new float[Capacity];
+        private readonly float[] _gpu = new float[Capacity];
+        private readonly float[] _frameDelta = new float[Capacity];
+        private readonly float[] _sortBuffer = new float[Capacity];
+
+        private int _writeIndex;
+        private int _count;
+        private int _totalSpikes;
+
+        public void Reset()
+        {
+            _writeIndex = 0;
+            _count = 0;
+            _totalSpikes = 0;
+        }
+
+        public void Push(float cpuMainMs, float cpuGameMs, float cpuRenderMs, float gpuMs, float deltaMs)
+        {
+            if (deltaMs <= 0f || float.IsNaN(deltaMs) || float.IsInfinity(deltaMs))
+                return;
+
+            _cpuMain[_writeIndex] = Math.Max(0f, cpuMainMs);
+            _cpuGame[_writeIndex] = Math.Max(0f, cpuGameMs);
+            _cpuRender[_writeIndex] = Math.Max(0f, cpuRenderMs);
+            _gpu[_writeIndex] = Math.Max(0f, gpuMs);
+            _frameDelta[_writeIndex] = deltaMs;
+
+            _writeIndex++;
+            if (_writeIndex >= Capacity)
+                _writeIndex = 0;
+            if (_count < Capacity)
+                _count++;
+
+            if (deltaMs >= 50f)
+                _totalSpikes++;
+        }
+
+        public FrameStatsSummary GetSummary()
+        {
+            if (_count == 0)
+            {
+                return default(FrameStatsSummary);
+            }
+
+            double sumMain = 0.0;
+            double sumGame = 0.0;
+            double sumRender = 0.0;
+            double sumGpu = 0.0;
+            double sumDelta = 0.0;
+            int gpuBound = 0;
+
+            for (int i = 0; i < _count; i++)
+            {
+                sumMain += _cpuMain[i];
+                sumGame += _cpuGame[i];
+                sumRender += _cpuRender[i];
+                sumGpu += _gpu[i];
+                sumDelta += _frameDelta[i];
+                _sortBuffer[i] = _frameDelta[i];
+
+                if (_gpu[i] > _cpuMain[i])
+                    gpuBound++;
+            }
+
+            Array.Sort(_sortBuffer, 0, _count);
+            int p99Idx = (int)Math.Floor(_count * 0.99);
+            if (p99Idx < 0) p99Idx = 0;
+            if (p99Idx >= _count) p99Idx = _count - 1;
+
+            float avgDelta = (float)(sumDelta / _count);
+            float p99Delta = _sortBuffer[p99Idx];
+
+            return new FrameStatsSummary
+            {
+                SampleCount = _count,
+                AvgFps = avgDelta > 0.001f ? 1000f / avgDelta : 0f,
+                OnePercentLowFps = p99Delta > 0.001f ? 1000f / p99Delta : 0f,
+                AvgCpuMainMs = (float)(sumMain / _count),
+                AvgCpuGameMs = (float)(sumGame / _count),
+                AvgCpuRenderMs = (float)(sumRender / _count),
+                AvgGpuMs = (float)(sumGpu / _count),
+                GpuBoundPercent = (100f * gpuBound) / _count,
+                SpikeCount = _totalSpikes
+            };
+        }
+    }
+}

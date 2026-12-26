@@ -1,0 +1,47 @@
+<Publish>
+  <ModId Value="174347" />
+  <DisplayName Value="Better FPS" />
+  <ShortDescription Value="Real-time ECS/Mod profiler, PC-hidden engine render optimizations, Adaptive FPS Governor, VRAM/Stutter guard, and root-cause pipeline fixes for Cities: Skylines II." />
+  <LongDescription># Better FPS
+
+A performance diagnostics and root-cause optimization mod for **Cities: Skylines II 1.7**.
+
+### Key Features (v1.0.0)
+- **Real-Time System and Frame Profiler**: Low-overhead Harmony transpiler on `Game.UpdateSystem.Update` separating **Vanilla ECS Systems** vs **Third-Party Mod Systems**, with phase totals, Avg/P95/Max/Spikes, and Markdown + JSON report export (`Logs/BetterFPS_Report_*.md`).
+- **High-Quality 100+ FPS Late-Game Mode**: Default `HighQuality100Fps` preset preserves volumetric clouds, atmospheric fog, SSAO, SSR, and crisp 2048px shadows while accelerating late-game mega-cities.
+- **Coprime Background Simulation Scaler**: Throttles non-movement background systems (pets, wildlife, statistics counters, wind, snow, tree growth; plus pollution and happiness under CPU load) using strides coprime to 16 (`1/3`, `1/5`) so zero ECS buckets starve. Never touches vehicle/pedestrian movement or pathfinding.
+- **50Hz Auxiliary Render and Audio Throttling**: Runs auxiliary audio, infoview colors, wind texture, and icon layout systems every other frame for invisible CPU savings at high refresh rates.
+- **Decoupled Frame-Budgeted Simulation Pacing**: Smoothly paces `SimulationSystem.OnUpdate` ticks across frames when CPU exceeds target frame time without freezing interpolation or breaking UI speed controls.
+- **PC-Hidden Engine Parameters and HDRP Pipeline Tuning**: Unlocks console-only `ExtraQualitySettings` (Shader Quality Tier and Shadow Cascade Split Count), exposes `RenderingSystem.shadowBias`, scales `CameraUpdateSystem.ShadowCascadeLevels`, disables `lodCrossFade` and 8x outlines MSAA, tunes HDRP Fog/Clouds/SSAO/SSR/DoF/MotionBlur/Terrain/Water, and adds 1-click best upscaler (DLSS 4 / FSR 4 / FSR 3 / XeSS 3) + VSync Off buttons.
+- **Adaptive FPS Governor**: Closed-loop hysteresis controller classifying `GpuBound` / `CpuRenderBound` / `CpuGameBound` / `Balanced` bottlenecks and dynamically adjusting LOD, shadow distance, shadow bias, culling, lights, post-FX, and `SimulationSystem.performancePreference`.
+- **VRAM and Stutter Guard**: Calibrates `BatchMeshSystem.memoryBudget` and `strictMemoryBudget` to GPU VRAM, pulses `forceMeshUnloading` only during sustained overruns with cooldown, and tunes Unity incremental GC time slicing.
+- **Root-Cause Engine Fixes**:
+  1. Fixes vanilla CS2's hardcoded `2048f` shadow resolution inside `RenderingSystem.GetShadowCullingData`.
+  2. Smart Motion Vector gating inside `RenderingSystem.GetMotionVectorsEnabled` (always keeps motion vectors ON when any temporal upscaler/TAA/MotionBlur/Reprojection is active).
+  3. Skips/throttles `WaterSystem.OnSimulateGPU` when paused or on skipped frames.
+  4. Zoom-out LOD taper and camera-motion LOD dip inside `BatchDataSystem.GetLevelOfDetail`.
+- **Bilingual UI**: In-game draggable FPS pill and 4-tab dashboard (`Overview`, `Profiler`, `Pipeline`, `Memory`) plus Options UI in both English (`en-US`) and Traditional Chinese (`zh-HANT`).
+
+### Compatibility and Source
+- Zero-dependency (bundles `0Harmony.dll`). Disabling the master toggle restores original engine settings cleanly.
+- GitHub: https://github.com/fiseleo/Better-FPS</LongDescription>
+  <Thumbnail Value="Properties/Thumbnail.png" />
+  <Tag Value="Code Mod" />
+  <ForumLink Value="" />
+  <ModVersion Value="1.0.0" />
+  <GameVersion Value="1.7.*" />
+  <RequiredDLC Value="" />
+  <ChangeLog>- Release v1.0.0
+- Initial public release of Better FPS for Cities: Skylines II 1.7
+- Add Live System and Frame Profiler via Harmony transpiler on Game.UpdateSystem.Update (Vanilla vs Mod attribution, phase totals, Avg/P95/Max/Spikes, Markdown + JSON export)
+- Add HighQuality100Fps default preset and Target100Fps turbo preset with 1-click best upscaler (DLSS 4 / FSR 4 / FSR 3 / XeSS 3) + VSync Off buttons
+- Add coprime background simulation scaler (strides 1/3/5 coprime to 16) and 50Hz auxiliary render/audio throttling for late-game mega-cities
+- Add decoupled frame-budgeted SimulationSystem pacing hook
+- Add PC-hidden ExtraQualitySettings unlock (Shader Quality Tier and Shadow Cascade Split Count), Shadow LOD Bias, shadow distance scaling, and HDRP Volume overrides (Clouds, Fog, SSAO, SSR, DoF, MotionBlur, Terrain, Water)
+- Add Adaptive FPS Governor with hysteresis bottleneck classification (GPU / CPU Render / CPU Game / Balanced)
+- Add VRAM and Stutter Guard (VRAM-calibrated BatchMeshSystem budget, cooldown-gated unload pulse, incremental GC slice tuning)
+- Add root-cause fixes: GetShadowCullingData 2048f resolution fix, safe GetMotionVectorsEnabled gating, WaterSystem.OnSimulateGPU throttling, and BatchDataSystem.GetLevelOfDetail zoom/motion curve
+- Add Coherent-safe React dashboard overlay (Overview, Profiler, Pipeline, Memory) and bilingual localization (en-US / zh-HANT)</ChangeLog>
+  <ExternalLink Type="github" Url="https://github.com/fiseleo/Better-FPS" />
+  <AccessLevel Value="Public" />
+</Publish>

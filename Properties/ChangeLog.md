@@ -1,0 +1,11 @@
+- Release v1.0.0
+- Initial public release of Better FPS for Cities: Skylines II 1.7
+- Add Live System and Frame Profiler via Harmony transpiler on Game.UpdateSystem.Update (Vanilla vs Mod attribution, phase totals, Avg/P95/Max/Spikes, Markdown + JSON export)
+- Add HighQuality100Fps default preset and Target100Fps turbo preset with 1-click best upscaler (DLSS 4 / FSR 4 / FSR 3 / XeSS 3) + VSync Off buttons
+- Add coprime background simulation scaler (strides 1/3/5 coprime to 16) and 50Hz auxiliary render/audio throttling for late-game mega-cities
+- Add decoupled frame-budgeted SimulationSystem pacing hook
+- Add PC-hidden ExtraQualitySettings unlock (Shader Quality Tier and Shadow Cascade Split Count), Shadow LOD Bias, shadow distance scaling, and HDRP Volume overrides (Clouds, Fog, SSAO, SSR, DoF, MotionBlur, Terrain, Water)
+- Add Adaptive FPS Governor with hysteresis bottleneck classification (GPU / CPU Render / CPU Game / Balanced)
+- Add VRAM and Stutter Guard (VRAM-calibrated BatchMeshSystem budget, cooldown-gated unload pulse, incremental GC slice tuning)
+- Add root-cause fixes: GetShadowCullingData 2048f resolution fix, safe GetMotionVectorsEnabled gating, WaterSystem.OnSimulateGPU throttling, and BatchDataSystem.GetLevelOfDetail zoom/motion curve
+- Add Coherent-safe React dashboard overlay (Overview, Profiler, Pipeline, Memory) and bilingual localization (en-US / zh-HANT)
