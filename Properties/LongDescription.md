@@ -20,6 +20,13 @@ A performance diagnostics and root-cause optimization mod for **Cities: Skylines
   4. Zoom-out LOD taper and camera-motion LOD dip inside `BatchDataSystem.GetLevelOfDetail`.
 - **Bilingual UI**: In-game draggable FPS pill and 4-tab dashboard (`Overview`, `Profiler`, `Pipeline`, `Memory`) plus Options UI in both English (`en-US`) and Traditional Chinese (`zh-HANT`).
 
+### Benchmark Results (v1.0.4 Before vs After)
+Tested on Ryzen 5 5600X (6C/12T), RTX 5070 12GB, 24GB RAM, 2560x1440 at 165Hz, Direct3D 11, CS2 1.7.0f1 (HighQuality100Fps preset):
+- **In-Game Benchmark**: Avg FPS **34.46 to 55.59 (+61.3%)**, 1% Low **16.56 to 28.80 (+73.9%)**, 0.1% Low **11.67 to 20.75 (+77.8%)**, Phase 3 heavy downtown shot **28.02 to 53.07 (+89.4%)**.
+- **Frame Times and Stutters**: CPU Game **-38.5%** (17.06 to 10.49 ms), CPU Render **-35.8%** (11.55 to 7.41 ms), GPU **-34.8%** (26.42 to 17.23 ms), Frame P95 **-41.9%** (42.91 to 24.93 ms), under-30-FPS stutters **805 to 19 frames (-97.6%)**, 60+ FPS frames **0.1% to 33.3%**.
+- **Live Gameplay (DLSS 4 Balanced, VSync Off)**: Avg FPS **97.62 to 110.89 (+13.6%)**, CPU Main **9.88 to 7.91 ms (-19.9%)**, GPU **8.66 to 5.81 ms (-32.9%)**, 50ms+ spikes **51 to 10 (-80.4%)**, Governor visual scale **1.00x (zero downgrade)**, AVX2+FMA3 **8/8 vanilla systems active**, and **143,440** passive vanilla UI skips.
+- Note: Benchmark SimulationTicks moved from 6,869 to 1,473 via decoupled frame-budgeted pacing while GPU and CPU Render gains independently verify real rendering speedups.
+
 ### Compatibility and Source
 - Zero-dependency (bundles `0Harmony.dll`). Disabling the master toggle restores original engine settings cleanly.
 - GitHub: https://github.com/fiseleo/Better-FPS
