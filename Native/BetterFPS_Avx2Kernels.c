@@ -1089,3 +1089,156 @@ __declspec(dllexport) int32_t bfps_ground_water_step_avx2(
 
     return count;
 }
+
+/*
+ * Kernel 10: WindSimulationSystem.UpdateWindVelocityJob with 2D height deduplication.
+ * Precomputed heights_2d[x + y * res_x] cuts redundant WaterUtils.SampleHeight calls by 43.6x.
+ * Thread-safe across disjoint Z-slices (writes only m_Velocities in z, never mutates m_Pressure).
+ */
+__declspec(dllexport) int32_t bfps_wind_velocity_slice_avx2(
+    float* cells,
+    const float* heights_2d,
+    int32_t res_x,
+    int32_t res_y,
+    int32_t res_z,
+    int32_t z_start,
+    int32_t z_end,
+    float terrain_min_y,
+    float terrain_max_y,
+    float layer_height,
+    float air_slowdown,
+    float terrain_slowdown,
+    float vertical_slowdown,
+    float change_factor)
+{
+    if (!cells || !heights_2d || res_x < 2 || res_y < 2 || res_z < 2 || layer_height <= 1e-6f)
+        return 0;
+
+    if (z_start < 0) z_start = 0;
+    if (z_end > res_z - 1) z_end = res_z - 1;
+    if (z_start >= z_end)
+        return 0;
+
+    const int32_t stride_z = res_x * res_y;
+    const float inv_layer = 1.0f / layer_height;
+    const float slow_diff = terrain_slowdown - air_slowdown;
+    const float terrain_span = terrain_max_y - terrain_min_y;
+    const float inv_res_z = 1.0f / (float)res_z;
+
+    const __m256i v_stride_cell = _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28);
+    const __m256 v_zero = _mm256_setzero_ps();
+    const __m256 v_one = _mm256_set1_ps(1.0f);
+    const __m256 v_half = _mm256_set1_ps(0.5f);
+    const __m256 v_layer = _mm256_set1_ps(layer_height);
+    const __m256 v_inv_layer = _mm256_set1_ps(inv_layer);
+    const __m256 v_air_slow = _mm256_set1_ps(air_slowdown);
+    const __m256 v_slow_diff = _mm256_set1_ps(slow_diff);
+    const __m256 v_vert_slow = _mm256_set1_ps(vertical_slowdown);
+    const __m256 v_change = _mm256_set1_ps(change_factor);
+
+    int32_t processed = 0;
+
+    for (int32_t z = z_start; z < z_end; z++)
+    {
+        float cell_y = terrain_min_y + terrain_span * (((float)z + 0.5f) * inv_res_z);
+        __m256 v_cell_y = _mm256_set1_ps(cell_y);
+
+        float* slice = cells + (size_t)z * (size_t)stride_z * 4u;
+        float* slice_z1 = slice + (size_t)stride_z * 4u;
+
+        for (int32_t y = 0; y < res_y - 1; y++)
+        {
+            const float* h_row = heights_2d + (size_t)y * (size_t)res_x;
+            const float* h_row_y1 = h_row + (size_t)res_x;
+            float* row = slice + (size_t)y * (size_t)res_x * 4u;
+            float* row_y1 = row + (size_t)res_x * 4u;
+            float* row_z1 = slice_z1 + (size_t)y * (size_t)res_x * 4u;
+
+            int32_t x = 0;
+            for (; x + 8 <= res_x - 1; x += 8)
+            {
+                __m256 h00 = _mm256_loadu_ps(h_row + x);
+                __m256 h01 = _mm256_loadu_ps(h_row_y1 + x);
+                __m256 h10 = _mm256_loadu_ps(h_row + x + 1);
+
+                __m256 num5 = _mm256_mul_ps(
+                    _mm256_fmsub_ps(v_half, _mm256_add_ps(v_layer, _mm256_add_ps(h00, h01)), v_cell_y),
+                    v_inv_layer);
+                num5 = _mm256_min_ps(_mm256_max_ps(num5, v_zero), v_one);
+
+                __m256 num6 = _mm256_mul_ps(
+                    _mm256_fmsub_ps(v_half, _mm256_add_ps(v_layer, _mm256_add_ps(h00, h10)), v_cell_y),
+                    v_inv_layer);
+                num6 = _mm256_min_ps(_mm256_max_ps(num6, v_zero), v_one);
+
+                float* cur = row + (size_t)x * 4u;
+                __m256 p  = _mm256_i32gather_ps(cur + 0, v_stride_cell, 4);
+                __m256 vx = _mm256_i32gather_ps(cur + 1, v_stride_cell, 4);
+                __m256 vy = _mm256_i32gather_ps(cur + 2, v_stride_cell, 4);
+                __m256 vz = _mm256_i32gather_ps(cur + 3, v_stride_cell, 4);
+
+                __m256 p_x1 = _mm256_i32gather_ps(cur + 4, v_stride_cell, 4);
+                __m256 p_y1 = _mm256_i32gather_ps(row_y1 + (size_t)x * 4u, v_stride_cell, 4);
+                __m256 p_z1 = _mm256_i32gather_ps(row_z1 + (size_t)x * 4u, v_stride_cell, 4);
+
+                __m256 slow_x = _mm256_fmadd_ps(num6, v_slow_diff, v_air_slow);
+                __m256 slow_y = _mm256_fmadd_ps(num5, v_slow_diff, v_air_slow);
+
+                __m256 vx_new = _mm256_fmadd_ps(
+                    _mm256_mul_ps(v_change, _mm256_sub_ps(v_one, num6)),
+                    _mm256_sub_ps(p, p_x1),
+                    _mm256_mul_ps(vx, slow_x));
+                __m256 vy_new = _mm256_fmadd_ps(
+                    _mm256_mul_ps(v_change, _mm256_sub_ps(v_one, num5)),
+                    _mm256_sub_ps(p, p_y1),
+                    _mm256_mul_ps(vy, slow_y));
+                __m256 vz_new = _mm256_fmadd_ps(
+                    v_change,
+                    _mm256_sub_ps(p, p_z1),
+                    _mm256_mul_ps(vz, v_vert_slow));
+
+                float out_vx[8], out_vy[8], out_vz[8];
+                _mm256_storeu_ps(out_vx, vx_new);
+                _mm256_storeu_ps(out_vy, vy_new);
+                _mm256_storeu_ps(out_vz, vz_new);
+
+                for (int32_t k = 0; k < 8; k++)
+                {
+                    float* dst = cur + (size_t)k * 4u;
+                    dst[1] = out_vx[k];
+                    dst[2] = out_vy[k];
+                    dst[3] = out_vz[k];
+                }
+            }
+
+            for (; x < res_x - 1; x++)
+            {
+                float h00 = h_row[x];
+                float h01 = h_row_y1[x];
+                float h10 = h_row[x + 1];
+
+                float num5 = (0.5f * (layer_height + h00 + h01) - cell_y) * inv_layer;
+                if (num5 < 0.0f) num5 = 0.0f;
+                if (num5 > 1.0f) num5 = 1.0f;
+
+                float num6 = (0.5f * (layer_height + h00 + h10) - cell_y) * inv_layer;
+                if (num6 < 0.0f) num6 = 0.0f;
+                if (num6 > 1.0f) num6 = 1.0f;
+
+                float* cur = row + (size_t)x * 4u;
+                float p = cur[0];
+                float p_x1 = cur[4];
+                float p_y1 = row_y1[(size_t)x * 4u];
+                float p_z1 = row_z1[(size_t)x * 4u];
+
+                cur[1] = cur[1] * (air_slowdown + num6 * slow_diff) + change_factor * (1.0f - num6) * (p - p_x1);
+                cur[2] = cur[2] * (air_slowdown + num5 * slow_diff) + change_factor * (1.0f - num5) * (p - p_y1);
+                cur[3] = cur[3] * vertical_slowdown + change_factor * (p - p_z1);
+            }
+        }
+
+        processed += stride_z;
+    }
+
+    return processed;
+}

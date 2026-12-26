@@ -91,6 +91,8 @@ namespace BetterFPS.Domain
         public int LateGameSimStride { get; set; }
         public bool EnableHalfRateAuxRender { get; set; }
         public bool EnableAvx2SimKernels { get; set; }
+        public bool EnableVanillaUiThrottling { get; set; }
+        public int JobWorkerReserveThreads { get; set; }
         public int WaterGpuSimInterval { get; set; }
         public bool PauseWaterGpuSimWhenPaused { get; set; }
         public bool ThrottleNonCriticalVisualSystems { get; set; }
@@ -158,6 +160,8 @@ namespace BetterFPS.Domain
                         LateGameSimStride = 1,
                         EnableHalfRateAuxRender = false,
                         EnableAvx2SimKernels = true,
+                        EnableVanillaUiThrottling = false,
+                        JobWorkerReserveThreads = 0,
                         WaterGpuSimInterval = 1,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = false,
@@ -219,6 +223,8 @@ namespace BetterFPS.Domain
                         LateGameSimStride = 3,
                         EnableHalfRateAuxRender = true,
                         EnableAvx2SimKernels = true,
+                        EnableVanillaUiThrottling = true,
+                        JobWorkerReserveThreads = 1,
                         WaterGpuSimInterval = 2,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -280,6 +286,8 @@ namespace BetterFPS.Domain
                         LateGameSimStride = 3,
                         EnableHalfRateAuxRender = true,
                         EnableAvx2SimKernels = true,
+                        EnableVanillaUiThrottling = true,
+                        JobWorkerReserveThreads = 2,
                         WaterGpuSimInterval = 3,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -341,6 +349,8 @@ namespace BetterFPS.Domain
                         LateGameSimStride = 5,
                         EnableHalfRateAuxRender = true,
                         EnableAvx2SimKernels = true,
+                        EnableVanillaUiThrottling = true,
+                        JobWorkerReserveThreads = 2,
                         WaterGpuSimInterval = 4,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -402,6 +412,8 @@ namespace BetterFPS.Domain
                         LateGameSimStride = 5,
                         EnableHalfRateAuxRender = true,
                         EnableAvx2SimKernels = true,
+                        EnableVanillaUiThrottling = true,
+                        JobWorkerReserveThreads = 2,
                         WaterGpuSimInterval = 4,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -463,6 +475,8 @@ namespace BetterFPS.Domain
                         LateGameSimStride = 3,
                         EnableHalfRateAuxRender = true,
                         EnableAvx2SimKernels = true,
+                        EnableVanillaUiThrottling = true,
+                        JobWorkerReserveThreads = 2,
                         WaterGpuSimInterval = 3,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -602,6 +616,20 @@ namespace BetterFPS.Domain
             int safe = NormalizeCoprimeStride(stride);
             if (safe <= 1) return false;
             return (invocationIndex % safe) != 0;
+        }
+    }
+
+    public static class JobWorkerPolicy
+    {
+        public static int ComputeTargetWorkerCount(int defaultWorkers, int maxWorkers, int reserveThreads)
+        {
+            if (defaultWorkers <= 0 || maxWorkers <= 0)
+                return defaultWorkers;
+            int safeReserve = MathUtil.Clamp(reserveThreads, 0, 4);
+            if (safeReserve <= 0)
+                return defaultWorkers;
+            int floor = Math.Min(4, maxWorkers);
+            return MathUtil.Clamp(defaultWorkers - safeReserve, floor, maxWorkers);
         }
     }
 

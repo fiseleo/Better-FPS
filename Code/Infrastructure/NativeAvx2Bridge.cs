@@ -76,6 +76,23 @@ namespace BetterFPS.Infrastructure
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int GroundWaterStepDelegate(short* map, int size, float replenish, int purification, int* tmpXy);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int WindVelocitySliceDelegate(
+            float* cells,
+            float* heights2D,
+            int resX,
+            int resY,
+            int resZ,
+            int zStart,
+            int zEnd,
+            float terrainMinY,
+            float terrainMaxY,
+            float layerHeight,
+            float airSlowdown,
+            float terrainSlowdown,
+            float verticalSlowdown,
+            float changeFactor);
+
         private static readonly object InitLock = new object();
         private static IntPtr _moduleHandle;
         private static bool _initialized;
@@ -84,6 +101,7 @@ namespace BetterFPS.Infrastructure
         private static GroundPollutionFadeDelegate _groundFade;
         private static AirPollutionStepDelegate _airStep;
         private static WindPressureSliceDelegate _windPressureSlice;
+        private static WindVelocitySliceDelegate _windVelocitySlice;
         private static TrafficAmbienceSwapDelegate _trafficSwap;
         private static FrameStatsReduceDelegate _frameStatsReduce;
         private static ZoneAmbienceSwapDelegate _zoneAmbienceSwap;
@@ -202,6 +220,7 @@ namespace BetterFPS.Infrastructure
                     _groundFade = GetExport<GroundPollutionFadeDelegate>("bfps_ground_pollution_fade_avx2");
                     _airStep = GetExport<AirPollutionStepDelegate>("bfps_air_pollution_step_avx2");
                     _windPressureSlice = GetExport<WindPressureSliceDelegate>("bfps_wind_pressure_slice_avx2");
+                    _windVelocitySlice = GetExport<WindVelocitySliceDelegate>("bfps_wind_velocity_slice_avx2");
                     _trafficSwap = GetExport<TrafficAmbienceSwapDelegate>("bfps_traffic_ambience_swap_avx2");
                     _frameStatsReduce = GetExport<FrameStatsReduceDelegate>("bfps_frame_stats_avx2");
                     _zoneAmbienceSwap = GetExport<ZoneAmbienceSwapDelegate>("bfps_zone_ambience_swap_avx2");
@@ -209,7 +228,8 @@ namespace BetterFPS.Infrastructure
                     _groundWaterStep = GetExport<GroundWaterStepDelegate>("bfps_ground_water_step_avx2");
 
                     if (_noiseStep == null || _groundFade == null || _airStep == null ||
-                        _windPressureSlice == null || _trafficSwap == null || _frameStatsReduce == null ||
+                        _windPressureSlice == null || _windVelocitySlice == null ||
+                        _trafficSwap == null || _frameStatsReduce == null ||
                         _zoneAmbienceSwap == null || _copyFloat2 == null || _groundWaterStep == null)
                     {
                         StatusLabel = "Missing AVX2 kernel export(s)";
@@ -311,6 +331,36 @@ namespace BetterFPS.Infrastructure
 
             long t0 = Stopwatch.GetTimestamp();
             int processed = fn(cells, resX, resY, resZ, zStart, zEnd, windX, windY);
+            long dt = Stopwatch.GetTimestamp() - t0;
+            RecordCall(processed, dt);
+            return processed;
+        }
+
+        public static int RunWindVelocitySlice(
+            float* cells,
+            float* heights2D,
+            int resX,
+            int resY,
+            int resZ,
+            int zStart,
+            int zEnd,
+            float terrainMinY,
+            float terrainMaxY,
+            float layerHeight,
+            float airSlowdown,
+            float terrainSlowdown,
+            float verticalSlowdown,
+            float changeFactor)
+        {
+            var fn = _windVelocitySlice;
+            if (!IsAvailable || fn == null || cells == null || heights2D == null)
+                return 0;
+
+            long t0 = Stopwatch.GetTimestamp();
+            int processed = fn(
+                cells, heights2D, resX, resY, resZ, zStart, zEnd,
+                terrainMinY, terrainMaxY, layerHeight,
+                airSlowdown, terrainSlowdown, verticalSlowdown, changeFactor);
             long dt = Stopwatch.GetTimestamp() - t0;
             RecordCall(processed, dt);
             return processed;

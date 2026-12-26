@@ -62,8 +62,14 @@ namespace BetterFPS.Systems
         public static int LateGameSimStride = 3;
         public static volatile bool EnableHalfRateAuxRender = true;
         public static volatile bool EnableAvx2SimKernels = true;
+        public static volatile bool EnableVanillaUiThrottling = true;
+        public static int JobWorkerReserveThreads = 2;
+        public static int ActiveJobWorkerCount;
+        public static int DefaultJobWorkerCount;
+        public static int MaxJobWorkerCount;
         public static long LateGameSimSkippedCount;
         public static long AuxRenderSkippedCount;
+        public static long VanillaUiSkippedCount;
 
         // Native CPU AVX2 + FMA3 engine telemetry
         public static volatile bool Avx2Available;

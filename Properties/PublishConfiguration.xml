@@ -6,8 +6,9 @@
 
 A performance diagnostics and root-cause optimization mod for **Cities: Skylines II 1.7**.
 
-### Key Features (v1.0.3)
-- **Native 256-bit CPU AVX2 and FMA3 Sim Engine (Vanilla Only, 8 Systems)**: Safely probes CPUID and XGETBV, then accelerates 8 vanilla dense-grid systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, TrafficAmbience, GroundWater, ZoneAmbience, and WindTexture) asynchronously on Unity Job worker threads plus AVX2 frame-stats reduction. Never modifies third-party mods.
+### Key Features (v1.0.4)
+- **Native 256-bit CPU AVX2 and FMA3 Sim Engine (Vanilla Only, 10 Kernels)**: Safely probes CPUID and XGETBV, then accelerates 8 vanilla dense-grid systems (including both Pressure and 43.6x deduplicated Velocity passes of WindSimulation, plus Noise/Ground/Air Pollution, TrafficAmbience, GroundWater, ZoneAmbience, and WindTexture) asynchronously on Unity Job worker threads plus AVX2 frame-stats reduction. Never modifies third-party mods.
+- **Vanilla Passive UI Throttling and JobWorker Tuning**: Runs 40 non-interactive vanilla infoview and data UI systems at 25-35 Hz (zero effect on tools, camera, selection, or mods) and reserves logical threads on multi-core CPUs to cut SMT/L2 cache contention.
 - **Real-Time System and Frame Profiler**: Low-overhead Harmony transpiler on `Game.UpdateSystem.Update` separating **Vanilla ECS Systems** vs **Third-Party Mod Systems** and **Load / One-Shot Phases** (`Deserialize`, `PrefabReferences`, `PrefabUpdate`), with clean generic type formatting, real Windows OS/Process RAM, Avg/P95/Max/Spikes, and Markdown + JSON report export (`Logs/BetterFPS_Report_*.md`).
 - **High-Quality 100+ FPS Late-Game Mode**: Default `HighQuality100Fps` preset preserves volumetric clouds, atmospheric fog, SSAO, SSR, and crisp 2048px shadows while accelerating late-game mega-cities.
 - **Coprime Background Simulation Scaler**: Throttles non-movement background systems (pets, wildlife, statistics counters, wind, snow, tree growth; plus pollution and happiness under CPU load) using strides coprime to 16 (`1/3`, `1/5`) so zero ECS buckets starve. Never touches vehicle/pedestrian movement or pathfinding.
@@ -29,42 +30,40 @@ A performance diagnostics and root-cause optimization mod for **Cities: Skylines
   <Thumbnail Value="Properties/Thumbnail.png" />
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="1.0.3" />
+  <ModVersion Value="1.0.4" />
   <GameVersion Value="1.7.*" />
   <RequiredDLC Value="" />
-  <ChangeLog>- Release v1.0.3
-- Fix reflection target for Dependency property from ComponentSystemBase to SystemBase so all vanilla AVX2+FMA3 hooks install cleanly (8/8 instead of 1/5)
-- Add 3 new bit-exact native 256-bit AVX2 vanilla kernels: GroundWaterSystem (256x256 every 128 ticks with double-precision exact pollution division and dry-cell fast-skip), ZoneAmbienceSystem (160-byte swap), and WindTextureSystem (float2 copy)
-- Separate AVX2 Sim Kernels telemetry (patched count, calls, cells, avg us) from Frame Stats AVX2 telemetry in reports and the Pipeline dashboard tab
-- Add 4 pure-statistics vanilla systems to Tier 1 coprime throttling (CountCityStoredResourceSystem, CityProductionCapacityCalculationSystem, WealthStatisticsSystem, BrandPopularitySystem) and AvailabilityInfoToGridSystem to Tier 2 load-only throttling
+  <ChangeLog>- Release v1.0.4
+- Add smart throttling for 40 passive non-interactive vanilla Game.UI.InGame infoview and HUD data systems (25-35 Hz) while strictly excluding tools, toolbar, camera, selection, menus, and all third-party mods
+- Upgrade WindSimulationSystem.UpdateWindVelocityJob with 43.6x 2D terrain+water height deduplication (4,096 samples instead of 178,605) plus a new parallel 256-bit AVX2 and FMA3 velocity kernel (10 native SIMD kernels total)
+- Expand vanilla-only non-movement throttling: add OutsideConnectionDelaySystem, WeatherHazardSystem, PollutionSensitivitySystem, and NetEdgeDensitySystem to Tier 1 coprime scaler, and NetDeteriorationSystem to Tier 2
+- Add Ryzen/multi-core JobsUtility.JobWorkerCount reservation tuning (default reserve 2 threads in high-FPS presets, cleanly restored on disable or dispose) to reduce SMT and L2 cache contention with Main and Render threads
+
+- Release v1.0.3
+- Fix SystemBase.Dependency reflection so all 8/8 vanilla AVX2+FMA3 hooks install cleanly
+- Add 3 bit-exact AVX2 kernels: GroundWaterSystem, ZoneAmbienceSystem, and WindTextureSystem
+- Separate AVX2 Sim Kernels telemetry from Frame Stats AVX2 in reports and Pipeline UI
+- Add 4 pure-stats vanilla systems to Tier 1 throttling and AvailabilityInfoToGridSystem to Tier 2
 
 - Release v1.0.2
-- Add native 256-bit CPU AVX2 and FMA3 acceleration engine for 5 vanilla CS2 dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) plus AVX2 frame-stats reduction, with safe CPUID and XGETBV detection and zero external DLL dependencies
-- Guarantee strictly vanilla-only behavior: third-party mod systems are explicitly excluded from throttling and AVX2 interception
-- Fix profiler report bug 1: separate one-shot load phases (Deserialize, PrefabReferences, PrefabUpdate, LoadSimulation, ApplyPrefabs) into their own section and auto-reset runtime stats once after save load completes
-- Fix profiler report bug 2: format closed generic ECS system names cleanly (e.g. ReadSystem of AirPollution) instead of truncated assembly metadata
-- Fix profiler report bug 3: read real Windows OS RAM (GlobalMemoryStatusEx) and Cities2.exe working-set RAM (K32GetProcessMemoryInfo) alongside Unity Heap, and always classify Bottleneck when frame samples exist
-- Show CPU AVX2/FMA3 status and kernel telemetry in the Pipeline tab and Process RAM plus Unity Heap in the Memory tab
+- Add native 256-bit CPU AVX2+FMA3 engine for 5 vanilla dense-grid systems and frame-stats reduction (CPUID/XGETBV probed, zero external DLLs)
+- Strictly vanilla-only: exclude third-party mod systems from throttling and AVX2 hooks
+- Separate one-shot load phases in profiler reports and auto-reset stats after load
+- Format closed generic ECS system names cleanly and read real Windows OS/Process RAM (always classifying Bottleneck)
+- Show AVX2/FMA3 telemetry in Pipeline tab and Process RAM plus Unity Heap in Memory tab
 
 - Release v1.0.1
-- Fix grass clipping through roads: keep vanilla terrain tessellation intact by default (new OverrideTerrainTessellation toggle) and never force-enable disabled VegetationRenderSystem prototype
-- Fix visual artifacts in HighQuality100Fps preset: restore ShaderQualityTier EngineDefault, keep 4-cascade shadow structure intact, preserve lodCrossFade, clamp Governor visual caps (PostFX min 0.65, ShadowCulling max 1.5x, ShadowBiasDelta max +1), and raise LOD floor to 0.55
-- Fix boot race where Smart Motion Vectors could briefly turn off before temporal flags refreshed
-- Fix HDRP VolumeComponentWithQuality override by setting quality to Custom (3) so SSAO, SSR, and MotionBlur custom settings actually take effect
-- Persist DisableVSync to SharedSettings.instance.graphics.vSync so benchmarks respect VSync Off
-- Default EnableLiveProfiler to false for zero background profiling overhead
+- Fix grass clipping through roads (keep vanilla terrain tessellation by default and never force-enable VegetationRenderSystem)
+- Preserve visual quality in HighQuality100Fps (EngineDefault shader tier, 4 shadow cascades, lodCrossFade, clamped Governor caps, LOD floor 0.55)
+- Fix Smart Motion Vectors boot race, HDRP VolumeComponentWithQuality Custom (3) override, and VSync persistence
+- Default EnableLiveProfiler to false for zero background overhead
 
 - Release v1.0.0
-- Initial public release of Better FPS for Cities: Skylines II 1.7
-- Add Live System and Frame Profiler via Harmony transpiler on Game.UpdateSystem.Update (Vanilla vs Mod attribution, phase totals, Avg/P95/Max/Spikes, Markdown + JSON export)
-- Add HighQuality100Fps default preset and Target100Fps turbo preset with 1-click best upscaler (DLSS 4 / FSR 4 / FSR 3 / XeSS 3) + VSync Off buttons
-- Add coprime background simulation scaler (strides 1/3/5 coprime to 16) and 50Hz auxiliary render/audio throttling for late-game mega-cities
-- Add decoupled frame-budgeted SimulationSystem pacing hook
-- Add PC-hidden ExtraQualitySettings unlock (Shader Quality Tier and Shadow Cascade Split Count), Shadow LOD Bias, shadow distance scaling, and HDRP Volume overrides (Clouds, Fog, SSAO, SSR, DoF, MotionBlur, Terrain, Water)
-- Add Adaptive FPS Governor with hysteresis bottleneck classification (GPU / CPU Render / CPU Game / Balanced)
-- Add VRAM and Stutter Guard (VRAM-calibrated BatchMeshSystem budget, cooldown-gated unload pulse, incremental GC slice tuning)
-- Add root-cause fixes: GetShadowCullingData 2048f resolution fix, safe GetMotionVectorsEnabled gating, WaterSystem.OnSimulateGPU throttling, and BatchDataSystem.GetLevelOfDetail zoom/motion curve
-- Add Coherent-safe React dashboard overlay (Overview, Profiler, Pipeline, Memory) and bilingual localization (en-US / zh-HANT)</ChangeLog>
+- Initial public release for Cities: Skylines II 1.7
+- Real-time Harmony profiler (Vanilla vs Mod, Avg/P95/Max/Spikes, Markdown + JSON export)
+- HighQuality100Fps and Target100Fps presets, coprime sim scaler, 50Hz aux throttling, frame-budgeted SimulationSystem pacing
+- ExtraQualitySettings unlock, shadow/HDRP overrides, Adaptive FPS Governor, VRAM/Stutter Guard
+- Root-cause fixes (2048f shadow culling, safe Motion Vectors, WaterSystem GPU sim, LOD curve), bilingual React dashboard (en-US / zh-HANT)</ChangeLog>
   <ExternalLink Type="github" Url="https://github.com/fiseleo/Better-FPS" />
   <AccessLevel Value="Public" />
 </Publish>

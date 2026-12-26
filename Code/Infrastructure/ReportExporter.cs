@@ -37,7 +37,11 @@ namespace BetterFPS.Infrastructure
             long avx2Cells,
             double avx2AvgUs,
             long avx2StatCalls,
-            double avx2StatAvgUs)
+            double avx2StatAvgUs,
+            long vanillaUiSkipped,
+            int jobWorkersActive,
+            int jobWorkersDefault,
+            int jobWorkersReserve)
         {
             if (string.IsNullOrWhiteSpace(logsDir))
                 throw new ArgumentException("logsDir must not be empty.", nameof(logsDir));
@@ -53,7 +57,8 @@ namespace BetterFPS.Infrastructure
                 motionVectorsEnabled, shadowResolution, shadowCascades,
                 shadowDistanceScale, shadowBias, waterInterval,
                 activePreset, shaderTier, cpuIsa, avx2Active, avx2Status,
-                avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs), Encoding.UTF8);
+                avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs,
+                vanillaUiSkipped, jobWorkersActive, jobWorkersDefault, jobWorkersReserve), Encoding.UTF8);
 
             File.WriteAllText(jsonPath, BuildJson(
                 frameStats, governor, profiler,
@@ -61,7 +66,8 @@ namespace BetterFPS.Infrastructure
                 motionVectorsEnabled, shadowResolution, shadowCascades,
                 shadowDistanceScale, shadowBias, waterInterval,
                 activePreset, shaderTier, cpuIsa, avx2Active, avx2Status,
-                avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs), Encoding.UTF8);
+                avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs,
+                vanillaUiSkipped, jobWorkersActive, jobWorkersDefault, jobWorkersReserve), Encoding.UTF8);
 
             ModDiagnostics.Info("Exported profiler report: " + mdPath);
             return mdPath;
@@ -94,7 +100,11 @@ namespace BetterFPS.Infrastructure
             long avx2Cells,
             double avx2AvgUs,
             long avx2StatCalls,
-            double avx2StatAvgUs)
+            double avx2StatAvgUs,
+            long vanillaUiSkipped,
+            int jobWorkersActive,
+            int jobWorkersDefault,
+            int jobWorkersReserve)
         {
             var sb = new StringBuilder(4096);
             sb.AppendLine("# Better FPS Diagnostic Report");
@@ -127,6 +137,7 @@ namespace BetterFPS.Infrastructure
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Detected ISA: `{0}` | Status: `{1}` | Enabled: `{2}` | Patched Vanilla Systems: `{3}/{4}`", cpuIsa ?? "Unknown", avx2Status ?? "Unknown", avx2Active, avx2Patched, avx2Total));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Sim Kernels: `{0}` calls | `{1}` cells processed | Avg Kernel Time: `{2:F2} us`", avx2Calls, avx2Cells, avx2AvgUs));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Frame Stats AVX2: `{0}` calls | Avg Time: `{1:F2} us`", avx2StatCalls, avx2StatAvgUs));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Job Workers: `{0} / {1}` (Reserve: `{2}`) | Vanilla UI Throttled Skips: `{3}`", jobWorkersActive, jobWorkersDefault, jobWorkersReserve, vanillaUiSkipped));
             sb.AppendLine();
 
             if (profiler != null)
@@ -216,7 +227,11 @@ namespace BetterFPS.Infrastructure
             long avx2Cells,
             double avx2AvgUs,
             long avx2StatCalls,
-            double avx2StatAvgUs)
+            double avx2StatAvgUs,
+            long vanillaUiSkipped,
+            int jobWorkersActive,
+            int jobWorkersDefault,
+            int jobWorkersReserve)
         {
             var sb = new StringBuilder(4096);
             sb.Append('{');
@@ -254,6 +269,10 @@ namespace BetterFPS.Infrastructure
             sb.Append("\"avx2AvgUs\":").Append(Fmt(avx2AvgUs)).Append(',');
             sb.Append("\"avx2StatCalls\":").Append(avx2StatCalls).Append(',');
             sb.Append("\"avx2StatAvgUs\":").Append(Fmt(avx2StatAvgUs)).Append(',');
+            sb.Append("\"vanillaUiSkipped\":").Append(vanillaUiSkipped).Append(',');
+            sb.Append("\"jobWorkersActive\":").Append(jobWorkersActive).Append(',');
+            sb.Append("\"jobWorkersDefault\":").Append(jobWorkersDefault).Append(',');
+            sb.Append("\"jobWorkersReserve\":").Append(jobWorkersReserve).Append(',');
             sb.Append("\"topMods\":");
             AppendJsonEntries(sb, profiler != null ? profiler.TopMods : null);
             sb.Append(",\"topVanilla\":");

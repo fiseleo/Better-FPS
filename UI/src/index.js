@@ -510,6 +510,8 @@ function BetterFpsDashboard() {
           React.createElement(StatusRow, { label: L("Sim Pacer", "\u6a21\u64ec\u89e3\u8026\u7bc0\u6d41"), value: `1 / ${d.simPace || 1} (skip: ${d.simSkip || 0})`, color: (d.simPace || 1) > 1 ? "#4ade80" : "#94a3b8" }),
           React.createElement(StatusRow, { label: L("Late-Game Sim Stride", "\u5927\u57ce\u80cc\u666f\u6a21\u64ec\u6b65\u9032"), value: `1 / ${d.lgStride || 1} (skip: ${d.lgSkip || 0})`, color: (d.lgStride || 1) > 1 ? "#4ade80" : "#94a3b8" }),
           React.createElement(StatusRow, { label: L("50Hz Aux Render", "50Hz \u8f14\u52a9\u6e32\u67d3/\u97f3\u6548"), value: `skip: ${d.auxSkip || 0}`, color: (d.auxSkip || 0) > 0 ? "#4ade80" : "#94a3b8" }),
+          React.createElement(StatusRow, { label: L("Vanilla UI Throttle", "\u539f\u7248 UI \u667a\u6167\u964d\u983b"), value: `skip: ${d.uiSkip || 0}`, color: (d.uiSkip || 0) > 0 ? "#4ade80" : "#94a3b8" }),
+          React.createElement(StatusRow, { label: L("Job Workers", "Job Worker \u57f7\u884c\u7dd2"), value: `${d.jwActive || 0} / ${d.jwDef || 0}`, color: (d.jwActive || 0) > 0 ? "#93c5fd" : "#94a3b8" }),
           React.createElement(StatusRow, { label: L("Volumetric Clouds", "\u9ad4\u7a4d\u96f2"), value: d.cloudsOff ? "OFF (Saved)" : "ON", color: d.cloudsOff ? "#4ade80" : "#fbbf24" }),
           React.createElement(StatusRow, { label: "SSAO / SSR", value: `${d.ssaoOff ? "OFF" : "ON"} / ${d.ssrOff ? "OFF" : "ON"}`, color: d.ssaoOff && d.ssrOff ? "#4ade80" : "#fbbf24" }),
           React.createElement(StatusRow, { label: L("Sun Shadows", "\u592a\u967d\u9670\u5f71"), value: d.shdOff ? "OFF (Max FPS)" : `${d.shadowRes || 2048}px x${d.cascades || 4}`, color: d.shdOff ? "#4ade80" : "#cbd5e1" }),

@@ -117,6 +117,8 @@ namespace BetterFPS.Infrastructure
             AddOpt(settings, nameof(BetterFpsSettings.LateGameSimStride), T, "option.late_game_sim_stride");
             AddOpt(settings, nameof(BetterFpsSettings.EnableHalfRateAuxRender), T, "option.half_rate_aux_render");
             AddOpt(settings, nameof(BetterFpsSettings.EnableAvx2SimKernels), T, "option.enable_avx2");
+            AddOpt(settings, nameof(BetterFpsSettings.EnableVanillaUiThrottling), T, "option.vanilla_ui_throttle");
+            AddOpt(settings, nameof(BetterFpsSettings.JobWorkerReserveThreads), T, "option.job_worker_reserve");
             AddOpt(settings, nameof(BetterFpsSettings.DecoupleSimForHighFps), T, "option.decouple_sim");
             AddOpt(settings, nameof(BetterFpsSettings.SimPacerMaxInterval), T, "option.sim_pacer_max");
             AddOpt(settings, nameof(BetterFpsSettings.WaterGpuSimInterval), T, "option.water_interval");

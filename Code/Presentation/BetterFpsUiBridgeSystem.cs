@@ -211,6 +211,9 @@ namespace BetterFPS.Presentation
             AppendInt("lgStride", BetterFpsRuntimeState.LateGameSimStride, true);
             AppendInt("lgSkip", (int)Math.Min(int.MaxValue, BetterFpsRuntimeState.LateGameSimSkippedCount), true);
             AppendInt("auxSkip", (int)Math.Min(int.MaxValue, BetterFpsRuntimeState.AuxRenderSkippedCount), true);
+            AppendInt("uiSkip", (int)Math.Min(int.MaxValue, BetterFpsRuntimeState.VanillaUiSkippedCount), true);
+            AppendInt("jwActive", BetterFpsRuntimeState.ActiveJobWorkerCount, true);
+            AppendInt("jwDef", BetterFpsRuntimeState.DefaultJobWorkerCount, true);
             AppendBool("cloudsOff", BetterFpsRuntimeState.VolumetricCloudsDisabled, true);
             AppendBool("ssaoOff", BetterFpsRuntimeState.SsaoDisabled, true);
             AppendBool("ssrOff", BetterFpsRuntimeState.SsrDisabled, true);

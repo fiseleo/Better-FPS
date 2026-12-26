@@ -16,7 +16,7 @@ namespace BetterFPS
 {
     public sealed class Mod : IMod
     {
-        public static string DisplayVersion { get; private set; } = "1.0.3";
+        public static string DisplayVersion { get; private set; } = "1.0.4";
         public static string CurrentLocale { get; private set; } = "zh-HANT";
 
         public static void SetCurrentLocale(string locale)

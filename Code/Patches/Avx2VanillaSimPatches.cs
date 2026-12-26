@@ -66,6 +66,8 @@ namespace BetterFPS.Patches
         // WindSimulationSystem
         private static readonly FieldInfo WindTerrainSysField =
             AccessTools.Field(typeof(WindSimulationSystem), "m_TerrainSystem");
+        private static readonly FieldInfo WindWaterSysField =
+            AccessTools.Field(typeof(WindSimulationSystem), "m_WaterSystem");
         private static readonly FieldInfo WindOddField =
             AccessTools.Field(typeof(WindSimulationSystem), "m_Odd");
         private static readonly FieldInfo WindDepsField =
@@ -184,6 +186,51 @@ namespace BetterFPS.Patches
             }
         }
 
+        private struct Avx2WindHeightPrepJob : IJob
+        {
+            [ReadOnly] public TerrainHeightData TerrainData;
+            [ReadOnly] public WaterSurfaceData<SurfaceWater> WaterData;
+            [WriteOnly] public NativeArray<float> Heights2D;
+            public int Count;
+
+            public void Execute()
+            {
+                for (int i = 0; i < Count; i++)
+                {
+                    float3 pos = WindSimulationSystem.GetCellCenter(i);
+                    Heights2D[i] = WaterUtils.SampleHeight(ref WaterData, ref TerrainData, pos);
+                }
+            }
+        }
+
+        private struct Avx2WindVelocityJob : IJobParallelFor
+        {
+            [NativeDisableParallelForRestriction]
+            public NativeArray<WindSimulationSystem.WindCell> Cells;
+            [ReadOnly] [DeallocateOnJobCompletion]
+            public NativeArray<float> Heights2D;
+            public int ResX;
+            public int ResY;
+            public int ResZ;
+            public float TerrainMinY;
+            public float TerrainMaxY;
+            public float LayerHeight;
+            public float AirSlowdown;
+            public float TerrainSlowdown;
+            public float VerticalSlowdown;
+            public float ChangeFactor;
+
+            public void Execute(int zIndex)
+            {
+                float* cellsPtr = (float*)Cells.GetUnsafePtr();
+                float* heightsPtr = (float*)Heights2D.GetUnsafeReadOnlyPtr();
+                NativeAvx2Bridge.RunWindVelocitySlice(
+                    cellsPtr, heightsPtr, ResX, ResY, ResZ, zIndex, zIndex + 1,
+                    TerrainMinY, TerrainMaxY, LayerHeight,
+                    AirSlowdown, TerrainSlowdown, VerticalSlowdown, ChangeFactor);
+            }
+        }
+
         private struct Avx2TrafficAmbienceJob : IJob
         {
             public NativeArray<TrafficAmbienceCell> TrafficMap;
@@ -265,7 +312,8 @@ namespace BetterFPS.Patches
                     ("m_WindSystem", AirWindSysField), ("m_SimulationSystem", AirSimField), ("m_PollutionParameterQuery", AirParamQueryField), ("SystemBase.Dependency", DependencyProp)));
             count += TryPatch(harmony, typeof(WindSimulationSystem), nameof(PrefixWindSimulation),
                 FindMissing(
-                    ("m_TerrainSystem", WindTerrainSysField), ("m_Odd", WindOddField), ("m_Deps", WindDepsField),
+                    ("m_TerrainSystem", WindTerrainSysField), ("m_WaterSystem", WindWaterSysField),
+                    ("m_Odd", WindOddField), ("m_Deps", WindDepsField),
                     ("m_Cells", WindCellsField), ("SystemBase.Dependency", DependencyProp)));
             count += TryPatch(harmony, typeof(TrafficAmbienceSystem), nameof(PrefixTrafficAmbience),
                 FindMissing(
@@ -434,34 +482,101 @@ namespace BetterFPS.Patches
             if (terrainSys == null || terrainSys.heightmap == null)
                 return true;
 
-            bool prevOdd = (bool)WindOddField.GetValue(__instance);
-            // Only intercept the UpdatePressureJob half-step (when vanilla flips m_Odd false -> true).
-            if (prevOdd)
-                return true;
-
             int3 res = WindSimulationSystem.kResolution;
             var cells = (NativeArray<WindSimulationSystem.WindCell>)WindCellsField.GetValue(__instance);
             if (!cells.IsCreated || cells.Length != res.x * res.y * res.z || res.x < 2 || res.y < 2 || res.z < 2)
                 return true;
 
+            bool prevOdd = (bool)WindOddField.GetValue(__instance);
             var prevDeps = (JobHandle)WindDepsField.GetValue(__instance);
             var curDep = (JobHandle)DependencyProp.GetValue(__instance);
-            float2 wind = __instance.constantWind / 10f;
 
-            var job = new Avx2WindPressureJob
+            if (!prevOdd)
             {
-                Cells = cells,
-                ResX = res.x,
-                ResY = res.y,
-                ResZ = res.z,
-                WindX = wind.x,
-                WindY = wind.y
-            };
-            JobHandle handle = job.Schedule(res.z, 2, JobHandle.CombineDependencies(prevDeps, curDep));
-            WindOddField.SetValue(__instance, true);
-            WindDepsField.SetValue(__instance, handle);
-            DependencyProp.SetValue(__instance, handle);
-            return false;
+                // UpdatePressureJob half-step (vanilla flips m_Odd false -> true)
+                float2 wind = __instance.constantWind / 10f;
+                var job = new Avx2WindPressureJob
+                {
+                    Cells = cells,
+                    ResX = res.x,
+                    ResY = res.y,
+                    ResZ = res.z,
+                    WindX = wind.x,
+                    WindY = wind.y
+                };
+                JobHandle handle = job.Schedule(res.z, 2, JobHandle.CombineDependencies(prevDeps, curDep));
+                WindOddField.SetValue(__instance, true);
+                WindDepsField.SetValue(__instance, handle);
+                DependencyProp.SetValue(__instance, handle);
+                return false;
+            }
+
+            // UpdateWindVelocityJob half-step (vanilla flips m_Odd true -> false)
+            // Deduplicates 178,605 redundant height samples down to 4,096 (43.6x reduction) + AVX2/FMA3!
+            var waterSys = WindWaterSysField.GetValue(__instance) as WaterSystem;
+            if (waterSys == null)
+                return true;
+
+            TerrainHeightData terrainData = terrainSys.GetHeightData();
+            if (!terrainData.isCreated || terrainData.scale.y <= 0f)
+                return true;
+
+            WaterSurfaceData<SurfaceWater> waterData = waterSys.GetSurfaceData(out JobHandle waterDeps);
+            if (!waterData.isCreated)
+                return true;
+
+            float minY = TerrainUtils.ToWorldSpace(ref terrainData, 0f);
+            float maxY = TerrainUtils.ToWorldSpace(ref terrainData, 65535f);
+            float layerHeight = 65535f / (terrainData.scale.y * (float)res.z);
+            if (layerHeight <= 1e-6f)
+                return true;
+
+            int grid2D = res.x * res.y;
+            var heights2D = new NativeArray<float>(grid2D, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            bool scheduled = false;
+            try
+            {
+                var prepJob = new Avx2WindHeightPrepJob
+                {
+                    TerrainData = terrainData,
+                    WaterData = waterData,
+                    Heights2D = heights2D,
+                    Count = grid2D
+                };
+                JobHandle prepHandle = prepJob.Schedule(JobHandle.CombineDependencies(waterDeps, curDep));
+                waterSys.AddSurfaceReader(prepHandle);
+                terrainSys.AddCPUHeightReader(prepHandle);
+
+                var velJob = new Avx2WindVelocityJob
+                {
+                    Cells = cells,
+                    Heights2D = heights2D,
+                    ResX = res.x,
+                    ResY = res.y,
+                    ResZ = res.z,
+                    TerrainMinY = minY,
+                    TerrainMaxY = maxY,
+                    LayerHeight = layerHeight,
+                    AirSlowdown = WindSimulationSystem.kAirSlowdown,
+                    TerrainSlowdown = WindSimulationSystem.kTerrainSlowdown,
+                    VerticalSlowdown = WindSimulationSystem.kVerticalSlowdown,
+                    ChangeFactor = WindSimulationSystem.kChangeFactor
+                };
+                JobHandle velHandle = velJob.Schedule(res.z - 1, 2, JobHandle.CombineDependencies(prevDeps, prepHandle));
+                scheduled = true;
+
+                WindOddField.SetValue(__instance, false);
+                WindDepsField.SetValue(__instance, velHandle);
+                DependencyProp.SetValue(__instance, velHandle);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (!scheduled && heights2D.IsCreated)
+                    heights2D.Dispose();
+                ModDiagnostics.Warn("Avx2WindVelocity fallback to vanilla: " + ex.Message);
+                return true;
+            }
         }
 
         private static bool PrefixTrafficAmbience(TrafficAmbienceSystem __instance)

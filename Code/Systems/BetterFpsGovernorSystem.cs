@@ -41,6 +41,12 @@ namespace BetterFPS.Systems
         private ulong _origGcSliceNs;
         private ulong _appliedGcSliceNs;
 
+        private bool _hasSavedJobWorkers;
+        private int _defaultJobWorkers;
+        private int _maxJobWorkers;
+        private int _appliedJobWorkers;
+        private bool _jobWorkersModified;
+
         private double _nextMemoryCheckSec;
         private bool _wasInActiveGameplay;
 
@@ -61,6 +67,7 @@ namespace BetterFPS.Systems
             BetterFpsRuntimeState.SimTicksSkippedCount = 0;
             BetterFpsRuntimeState.LateGameSimSkippedCount = 0;
             BetterFpsRuntimeState.AuxRenderSkippedCount = 0;
+            BetterFpsRuntimeState.VanillaUiSkippedCount = 0;
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2KernelCallsCount, 0);
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2CellsProcessedCount, 0);
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2TotalKernelTicks, 0);
@@ -131,7 +138,11 @@ namespace BetterFPS.Systems
                     avxCells,
                     avxAvgUs,
                     avxStatCalls,
-                    avxStatAvgUs);
+                    avxStatAvgUs,
+                    BetterFpsRuntimeState.VanillaUiSkippedCount,
+                    BetterFpsRuntimeState.ActiveJobWorkerCount,
+                    BetterFpsRuntimeState.DefaultJobWorkerCount,
+                    BetterFpsRuntimeState.JobWorkerReserveThreads);
 
                 BetterFpsRuntimeState.LastExportedReportPath = path;
                 BetterFpsRuntimeState.LastActionMessage = "Exported: " + Path.GetFileName(path);
@@ -549,10 +560,60 @@ namespace BetterFPS.Systems
                 {
                 }
             }
+
+            // Unity JobWorker thread reservation tuning (reduces SMT/L2 contention with Main + Render threads)
+            try
+            {
+                if (!_hasSavedJobWorkers)
+                {
+                    _defaultJobWorkers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+                    _maxJobWorkers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount;
+                    _appliedJobWorkers = _defaultJobWorkers;
+                    _hasSavedJobWorkers = true;
+                    BetterFpsRuntimeState.DefaultJobWorkerCount = _defaultJobWorkers;
+                    BetterFpsRuntimeState.MaxJobWorkerCount = _maxJobWorkers;
+                }
+
+                int reserve = MathUtil.Clamp(_settings.JobWorkerReserveThreads, 0, 4);
+                int targetWorkers = JobWorkerPolicy.ComputeTargetWorkerCount(_defaultJobWorkers, _maxJobWorkers, reserve);
+                if (targetWorkers != _appliedJobWorkers)
+                {
+                    if (reserve <= 0 || targetWorkers >= _defaultJobWorkers)
+                    {
+                        Unity.Jobs.LowLevel.Unsafe.JobsUtility.ResetJobWorkerCount();
+                        _jobWorkersModified = false;
+                        _appliedJobWorkers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+                    }
+                    else
+                    {
+                        Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = targetWorkers;
+                        _jobWorkersModified = true;
+                        _appliedJobWorkers = targetWorkers;
+                    }
+                }
+                BetterFpsRuntimeState.ActiveJobWorkerCount = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+            }
+            catch
+            {
+            }
         }
 
         private void RestoreSimulationAndMemoryState()
         {
+            if (_jobWorkersModified)
+            {
+                try
+                {
+                    Unity.Jobs.LowLevel.Unsafe.JobsUtility.ResetJobWorkerCount();
+                    _jobWorkersModified = false;
+                    _appliedJobWorkers = _defaultJobWorkers;
+                    BetterFpsRuntimeState.ActiveJobWorkerCount = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+                }
+                catch
+                {
+                }
+            }
+
             if (_simPrefOverridden && _hasSavedSimPref && _simulationSystem != null)
             {
                 _simulationSystem.performancePreference = _origSimPref;

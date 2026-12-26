@@ -161,7 +161,21 @@ namespace BetterFPS.Tests
             Assert.True(p.EnableLateGameSimThrottler);
             Assert.Equal(3, CoprimeThrottlePolicy.NormalizeCoprimeStride(p.LateGameSimStride));
             Assert.True(p.EnableHalfRateAuxRender);
+            Assert.True(p.EnableVanillaUiThrottling);
+            Assert.Equal(2, p.JobWorkerReserveThreads);
             Assert.True(p.DecoupleSimForHighFps);
+        }
+
+        [Fact]
+        public void JobWorkerPolicy_ReservesThreadsSafelyAndRespectsFloor()
+        {
+            // Ryzen 5 5600X (12 logical threads): reserve 2 -> 10 workers
+            Assert.Equal(10, JobWorkerPolicy.ComputeTargetWorkerCount(11, 12, 1));
+            Assert.Equal(9, JobWorkerPolicy.ComputeTargetWorkerCount(11, 12, 2));
+            // Reserve 0 restores default
+            Assert.Equal(11, JobWorkerPolicy.ComputeTargetWorkerCount(11, 12, 0));
+            // Low-core CPU respects floor of 4
+            Assert.Equal(4, JobWorkerPolicy.ComputeTargetWorkerCount(5, 6, 4));
         }
 
         [Fact]
@@ -996,6 +1010,87 @@ namespace BetterFPS.Tests
             }
         }
 
+        [Fact]
+        public unsafe void NativeAvx2_WindVelocitySlice_MatchesVanillaAll65536Cells()
+        {
+            const int rx = 64, ry = 64, rz = 16;
+            const int count = rx * ry * rz;
+            const float minY = 0f, maxY = 1024f, layerH = 64f;
+            const float airSlow = 0.995f, terrainSlow = 0.99f, vertSlow = 0.9f, change = 0.02f;
+
+            var rng = new Random(1337);
+            var nativeCells = new float[count * 4];
+            var refCells = new float[count * 4];
+            var heights2D = new float[rx * ry];
+
+            for (int i = 0; i < nativeCells.Length; i++)
+            {
+                float v = (float)(rng.NextDouble() * 20.0 - 10.0);
+                nativeCells[i] = v;
+                refCells[i] = v;
+            }
+            for (int i = 0; i < heights2D.Length; i++)
+            {
+                heights2D[i] = (float)(rng.NextDouble() * 400.0);
+            }
+
+            // Vanilla UpdateWindVelocityJob reference across all Z slices 0..rz-2
+            for (int z = 0; z < rz - 1; z++)
+            {
+                float cellY = minY + (maxY - minY) * (((float)z + 0.5f) / (float)rz);
+                for (int y = 0; y < ry - 1; y++)
+                {
+                    for (int x = 0; x < rx - 1; x++)
+                    {
+                        int idx = x + y * rx + z * rx * ry;
+                        int idxY1 = idx + rx;
+                        int idxX1 = idx + 1;
+                        int idxZ1 = idx + rx * ry;
+
+                        float h0 = heights2D[x + y * rx];
+                        float hY1 = heights2D[x + (y + 1) * rx];
+                        float hX1 = heights2D[(x + 1) + y * rx];
+
+                        float num5 = MathUtil.Clamp((0.5f * (layerH + h0 + hY1) - cellY) / layerH, 0f, 1f);
+                        float num6 = MathUtil.Clamp((0.5f * (layerH + h0 + hX1) - cellY) / layerH, 0f, 1f);
+
+                        float p = refCells[idx * 4];
+                        float pX1 = refCells[idxX1 * 4];
+                        float pY1 = refCells[idxY1 * 4];
+                        float pZ1 = refCells[idxZ1 * 4];
+
+                        refCells[idx * 4 + 1] = refCells[idx * 4 + 1] * (airSlow + (terrainSlow - airSlow) * num6) + change * (1f - num6) * (p - pX1);
+                        refCells[idx * 4 + 2] = refCells[idx * 4 + 2] * (airSlow + (terrainSlow - airSlow) * num5) + change * (1f - num5) * (p - pY1);
+                        refCells[idx * 4 + 3] = refCells[idx * 4 + 3] * vertSlow + change * (p - pZ1);
+                    }
+                }
+            }
+
+            int processed;
+            fixed (float* pCells = nativeCells)
+            fixed (float* pHeights = heights2D)
+            {
+                processed = NativeAvx2TestHost.WindVelocitySlice(
+                    pCells, pHeights, rx, ry, rz, 0, rz - 1,
+                    minY, maxY, layerH, airSlow, terrainSlow, vertSlow, change);
+            }
+
+            Assert.Equal(rx * ry * (rz - 1), processed);
+            float maxErr = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                // Pressure must NEVER be mutated
+                Assert.Equal(refCells[i * 4], nativeCells[i * 4]);
+                for (int c = 1; c < 4; c++)
+                {
+                    Assert.False(float.IsNaN(nativeCells[i * 4 + c]));
+                    float err = MathF.Abs(nativeCells[i * 4 + c] - refCells[i * 4 + c]);
+                    if (err > maxErr) maxErr = err;
+                }
+            }
+            Assert.True(maxErr < 1e-4f, $"WindVelocity maxErr={maxErr}");
+        }
+
         private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
         private static unsafe class NativeAvx2TestHost
@@ -1036,12 +1131,16 @@ namespace BetterFPS.Tests
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
             public delegate int GroundWaterDel(short* map, int size, float replenish, int purification, int* tmpXy);
 
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int WindVelDel(float* cells, float* h2d, int rx, int ry, int rz, int zs, int ze, float minY, float maxY, float lh, float airS, float terS, float vS, float cf);
+
             private static readonly IntPtr Module;
             public static readonly GetCapsDel GetCpuCaps;
             public static readonly NoiseDel NoisePollutionStep;
             public static readonly GroundDel GroundPollutionFade;
             public static readonly AirDel AirPollutionStep;
             public static readonly WindDel WindPressureSlice;
+            public static readonly WindVelDel WindVelocitySlice;
             public static readonly TrafficDel TrafficAmbienceSwap;
             public static readonly FrameDel FrameStatsReduce;
             public static readonly ZoneAmbDel ZoneAmbienceSwap;
@@ -1061,6 +1160,7 @@ namespace BetterFPS.Tests
                 GroundPollutionFade = Bind<GroundDel>("bfps_ground_pollution_fade_avx2");
                 AirPollutionStep = Bind<AirDel>("bfps_air_pollution_step_avx2");
                 WindPressureSlice = Bind<WindDel>("bfps_wind_pressure_slice_avx2");
+                WindVelocitySlice = Bind<WindVelDel>("bfps_wind_velocity_slice_avx2");
                 TrafficAmbienceSwap = Bind<TrafficDel>("bfps_traffic_ambience_swap_avx2");
                 FrameStatsReduce = Bind<FrameDel>("bfps_frame_stats_avx2");
                 ZoneAmbienceSwap = Bind<ZoneAmbDel>("bfps_zone_ambience_swap_avx2");

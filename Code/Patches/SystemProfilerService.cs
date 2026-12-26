@@ -16,7 +16,8 @@ namespace BetterFPS.Patches
             Visual = 1,
             AuxRender = 2,
             LateSimTier1 = 3,
-            LateSimTier2 = 4
+            LateSimTier2 = 4,
+            VanillaUi = 5
         }
 
         private sealed class ThrottleEntry
@@ -77,6 +78,10 @@ namespace BetterFPS.Patches
             "Game.Simulation.CityProductionCapacityCalculationSystem",
             "Game.Simulation.WealthStatisticsSystem",
             "Game.Simulation.BrandPopularitySystem",
+            "Game.Simulation.OutsideConnectionDelaySystem",
+            "Game.Simulation.WeatherHazardSystem",
+            "Game.Simulation.PollutionSensitivitySystem",
+            "Game.Simulation.NetEdgeDensitySystem",
             "Game.Simulation.TreeGrowthSystem",
             "Game.Simulation.WindSimulationSystem",
             "Game.Simulation.SnowSystem"
@@ -88,7 +93,53 @@ namespace BetterFPS.Patches
             "Game.Simulation.AirPollutionSystem",
             "Game.Simulation.GroundPollutionSystem",
             "Game.Simulation.CitizenHappinessSystem",
-            "Game.Simulation.AvailabilityInfoToGridSystem"
+            "Game.Simulation.AvailabilityInfoToGridSystem",
+            "Game.Simulation.NetDeteriorationSystem"
+        };
+
+        // Strictly passive, non-interactive vanilla HUD/infoview data systems (NEVER touches tools, toolbar, camera, selection, menus, or mods).
+        private static readonly HashSet<string> SafeVanillaUiThrottleNames = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Game.UI.InGame.BikesInfoviewUISystem",
+            "Game.UI.InGame.CompanyInfoviewUISystem",
+            "Game.UI.InGame.EducationInfoviewUISystem",
+            "Game.UI.InGame.ElectricityInfoviewUISystem",
+            "Game.UI.InGame.FireAndRescueInfoviewUISystem",
+            "Game.UI.InGame.GarbageInfoviewUISystem",
+            "Game.UI.InGame.HealthcareInfoviewUISystem",
+            "Game.UI.InGame.LandValueInfoviewUISystem",
+            "Game.UI.InGame.LeisureInfoviewUISystem",
+            "Game.UI.InGame.LevelInfoviewUISystem",
+            "Game.UI.InGame.NaturalResourcesInfoviewUISystem",
+            "Game.UI.InGame.OutsideConnectionsInfoviewUISystem",
+            "Game.UI.InGame.PoliceInfoviewUISystem",
+            "Game.UI.InGame.PollutionInfoviewUISystem",
+            "Game.UI.InGame.PopulationInfoviewUISystem",
+            "Game.UI.InGame.PostInfoviewUISystem",
+            "Game.UI.InGame.RoadsInfoviewUISystem",
+            "Game.UI.InGame.TelecomInfoviewUISystem",
+            "Game.UI.InGame.TourismInfoviewUISystem",
+            "Game.UI.InGame.TrafficInfoviewUISystem",
+            "Game.UI.InGame.TransportInfoviewUISystem",
+            "Game.UI.InGame.WaterInfoviewUISystem",
+            "Game.UI.InGame.WealthInfoviewUISystem",
+            "Game.UI.InGame.WorkplacesInfoviewUISystem",
+            "Game.UI.InGame.AchievementsUISystem",
+            "Game.UI.InGame.ChirperUISystem",
+            "Game.UI.InGame.CityInfoUISystem",
+            "Game.UI.InGame.ClimateUISystem",
+            "Game.UI.InGame.EventJournalUISystem",
+            "Game.UI.InGame.LeisureDistrictEconomyUISystem",
+            "Game.UI.InGame.LeisureDistrictRatingUISystem",
+            "Game.UI.InGame.LeisureDistrictStatisticsUISystem",
+            "Game.UI.InGame.LeisureTypeLevelUISystem",
+            "Game.UI.InGame.LifePathUISystem",
+            "Game.UI.InGame.MilestoneUISystem",
+            "Game.UI.InGame.ProductionCompanyUISystem",
+            "Game.UI.InGame.SignatureBuildingUISystem",
+            "Game.UI.InGame.StatisticsUISystem",
+            "Game.UI.InGame.TransportationOverviewUISystem",
+            "Game.UI.InGame.GameTutorialsUISystem"
         };
 
         public static readonly SystemProfilerAggregator Aggregator = new SystemProfilerAggregator();
@@ -121,7 +172,8 @@ namespace BetterFPS.Patches
             bool anyThrottle = modEnabled && (
                 BetterFpsRuntimeState.ThrottleVisualSystems ||
                 BetterFpsRuntimeState.EnableHalfRateAuxRender ||
-                BetterFpsRuntimeState.EnableLateGameSimThrottler);
+                BetterFpsRuntimeState.EnableLateGameSimThrottler ||
+                BetterFpsRuntimeState.EnableVanillaUiThrottling);
 
             if (!profile && !anyThrottle)
             {
@@ -179,6 +231,8 @@ namespace BetterFPS.Patches
                         cat = ThrottleCategory.LateSimTier1;
                     else if (LateGameSimTier2Names.Contains(fullName))
                         cat = ThrottleCategory.LateSimTier2;
+                    else if (SafeVanillaUiThrottleNames.Contains(fullName))
+                        cat = ThrottleCategory.VanillaUi;
                     else if (HalfRateAuxRenderNames.Contains(fullName))
                         cat = ThrottleCategory.AuxRender;
                     else if (SafeVisualThrottleNames.Contains(fullName))
@@ -250,6 +304,21 @@ namespace BetterFPS.Patches
                         int interval = BetterFpsRuntimeState.CurrentBottleneck == BottleneckKind.CpuGameBound ? 4 : 2;
                         long idx = ++entry.Counter;
                         return (idx % interval) != 0;
+                    }
+
+                case ThrottleCategory.VanillaUi:
+                    if (!BetterFpsRuntimeState.EnableVanillaUiThrottling)
+                        return false;
+                    {
+                        // Target ~25-35 Hz passive UI updates at 80-120+ FPS, or half-rate below 80 FPS.
+                        int interval = (BetterFpsRuntimeState.LatestCpuMainMs > 0f && BetterFpsRuntimeState.LatestCpuMainMs <= 12.5f) ? 3 : 2;
+                        long idx = ++entry.Counter;
+                        if ((idx % interval) != 0)
+                        {
+                            BetterFpsRuntimeState.VanillaUiSkippedCount++;
+                            return true;
+                        }
+                        return false;
                     }
 
                 default:

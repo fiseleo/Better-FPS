@@ -250,6 +250,13 @@ namespace BetterFPS
         public bool EnableAvx2SimKernels { get; set; }
 
         [SettingsUISection(TabMemorySim, "Simulation")]
+        public bool EnableVanillaUiThrottling { get; set; }
+
+        [SettingsUISection(TabMemorySim, "Simulation")]
+        [SettingsUISlider(min = 0f, max = 4f, step = 1f, unit = "integer")]
+        public int JobWorkerReserveThreads { get; set; }
+
+        [SettingsUISection(TabMemorySim, "Simulation")]
         public bool DecoupleSimForHighFps { get; set; }
 
         [SettingsUISection(TabMemorySim, "Simulation")]
@@ -369,6 +376,8 @@ namespace BetterFPS
                 LateGameSimStride = p.LateGameSimStride;
                 EnableHalfRateAuxRender = p.EnableHalfRateAuxRender;
                 EnableAvx2SimKernels = p.EnableAvx2SimKernels;
+                EnableVanillaUiThrottling = p.EnableVanillaUiThrottling;
+                JobWorkerReserveThreads = p.JobWorkerReserveThreads;
                 WaterGpuSimInterval = p.WaterGpuSimInterval;
                 PauseWaterGpuSimWhenPaused = p.PauseWaterGpuSimWhenPaused;
                 ThrottleNonCriticalVisualSystems = p.ThrottleNonCriticalVisualSystems;
