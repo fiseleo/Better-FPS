@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using BetterFPS.Domain;
 using Xunit;
@@ -363,6 +364,536 @@ namespace BetterFPS.Tests
             Assert.Equal(1, s.SpikeCount);
             Assert.True(s.OnePercentLowFps <= 15f);
             Assert.True(s.AvgFps > 40f);
+        }
+
+        [Fact]
+        public void ProfilerAggregator_FormatsGenericSystemNamesCleanly()
+        {
+            Assert.Equal(
+                "ReadSystem<AirPollution>",
+                SystemProfilerAggregator.FormatShortTypeName(
+                    "Game.Serialization.ReadSystem`1[[Game.Simulation.AirPollution, Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]]"));
+
+            Assert.Equal(
+                "GenericPair<AirPollution, GroundPollution>",
+                SystemProfilerAggregator.FormatShortTypeName(
+                    "Game.Test.GenericPair`2[[Game.Simulation.AirPollution, Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null],[Game.Simulation.GroundPollution, Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]]"));
+
+            Assert.Equal(
+                "Outer<Inner<Wind>>",
+                SystemProfilerAggregator.FormatShortTypeName(
+                    "Game.Test.Outer`1[[Game.Test.Inner`1[[Game.Simulation.Wind, Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]], Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]]"));
+
+            Assert.Equal(
+                "BatchRendererSystem",
+                SystemProfilerAggregator.FormatShortTypeName("Game.Rendering.BatchRendererSystem"));
+
+            Assert.Equal(
+                "Outer.Nested",
+                SystemProfilerAggregator.FormatShortTypeName("Game.Rendering.Outer+Nested"));
+        }
+
+        [Fact]
+        public void ProfilerAggregator_SeparatesLoadPhasesFromRuntimeTopLists()
+        {
+            Assert.True(SystemProfilerAggregator.IsLoadPhase("Deserialize"));
+            Assert.True(SystemProfilerAggregator.IsLoadPhase("PrefabReferences"));
+            Assert.True(SystemProfilerAggregator.IsLoadPhase("PrefabUpdate"));
+            Assert.False(SystemProfilerAggregator.IsLoadPhase("GameSimulation"));
+            Assert.False(SystemProfilerAggregator.IsLoadPhase("MainLoop"));
+            Assert.False(SystemProfilerAggregator.IsLoadPhase("UIUpdate"));
+
+            var agg = new SystemProfilerAggregator();
+            int loadKey = agg.RegisterKey("Game.Serialization.SerializerSystem", "Game", "Deserialize");
+            int loadModKey = agg.RegisterKey("AssetIconLibrary.IconReplacerSystem", "AssetIconLibrary", "PrefabReferences");
+            int genericLoadKey = agg.RegisterKey(
+                "Game.Serialization.ReadSystem`1[[Game.Simulation.AirPollution, Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]]",
+                "Game", "Deserialize");
+            int simKey = agg.RegisterKey("Game.Simulation.AirPollutionSystem", "Game", "GameSimulation");
+            int modKey = agg.RegisterKey("WorldEngine.ImportSystem", "WorldEngine", "UIUpdate");
+
+            agg.Record(loadKey, 500.0, 5.0);
+            agg.Record(loadModKey, 6.0, 5.0);
+            agg.Record(genericLoadKey, 42.0, 5.0);
+            agg.Record(simKey, 1.8, 5.0);
+            agg.Record(modKey, 0.5, 5.0);
+
+            ProfilerSnapshot snap = agg.BuildSnapshot(10, 10, 10);
+
+            Assert.Single(snap.TopVanilla);
+            Assert.Equal("AirPollutionSystem", snap.TopVanilla[0].ShortName);
+            Assert.Single(snap.TopMods);
+            Assert.Equal("ImportSystem", snap.TopMods[0].ShortName);
+            Assert.Equal(2, snap.PhaseTotals.Count);
+            Assert.DoesNotContain(snap.PhaseTotals, p => SystemProfilerAggregator.IsLoadPhase(p.PhaseName));
+
+            Assert.Equal(3, snap.TopLoadSystems.Count);
+            Assert.Equal("SerializerSystem", snap.TopLoadSystems[0].ShortName);
+            Assert.Equal("ReadSystem<AirPollution>", snap.TopLoadSystems[1].ShortName);
+            Assert.Equal("IconReplacerSystem", snap.TopLoadSystems[2].ShortName);
+            Assert.Equal(2, snap.LoadPhaseTotals.Count);
+        }
+
+        [Fact]
+        public void NativeAvx2_DetectsAvx2AndFma3OnHostCpu()
+        {
+            uint caps = NativeAvx2TestHost.GetCpuCaps();
+            Assert.Equal(7u, caps & 7u);
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_NoisePollutionStep_IsBitExactWithVanilla()
+        {
+            const int size = 256;
+            var rng = new Random(12345);
+            var nativeMap = new short[size * size * 2];
+            var refMap = new short[size * size * 2];
+
+            for (int i = 0; i < size * size; i++)
+            {
+                short p = (short)rng.Next(-500, 10000);
+                short t = (short)rng.Next(-200, 32767);
+                nativeMap[i * 2] = p;
+                nativeMap[i * 2 + 1] = t;
+                refMap[i * 2] = p;
+                refMap[i * 2 + 1] = t;
+            }
+            // Test borders, corners, max values, and negative values explicitly
+            int[] special = { 0, size - 1, (size - 1) * size, size * size - 1, size * 10 + 17 };
+            short[] specialVals = { 32767, -32767, 15, -15, 7 };
+            for (int k = 0; k < special.Length; k++)
+            {
+                nativeMap[special[k] * 2 + 1] = specialVals[k];
+                refMap[special[k] * 2 + 1] = specialVals[k];
+            }
+
+            // Vanilla C# NoisePollutionSwapJob + NoisePollutionClearJob
+            var refOut = new short[size * size * 2];
+            for (int i = 0; i < size * size; i++)
+            {
+                int x = i % size;
+                int y = i / size;
+                short c = refMap[i * 2 + 1];
+                short l = (short)(x > 0 ? refMap[(i - 1) * 2 + 1] : 0);
+                short r = (short)(x < size - 1 ? refMap[(i + 1) * 2 + 1] : 0);
+                short u = (short)(y > 0 ? refMap[(i - size) * 2 + 1] : 0);
+                short d = (short)(y < size - 1 ? refMap[(i + size) * 2 + 1] : 0);
+                short ul = (short)(x > 0 && y > 0 ? refMap[(i - 1 - size) * 2 + 1] : 0);
+                short ur = (short)(x < size - 1 && y > 0 ? refMap[(i + 1 - size) * 2 + 1] : 0);
+                short dl = (short)(x > 0 && y < size - 1 ? refMap[(i - 1 + size) * 2 + 1] : 0);
+                short dr = (short)(x < size - 1 && y < size - 1 ? refMap[(i + 1 + size) * 2 + 1] : 0);
+                refOut[i * 2] = (short)(c / 4 + (l + r + u + d) / 8 + (ul + ur + dl + dr) / 16);
+                refOut[i * 2 + 1] = 0;
+            }
+
+            int processed;
+            fixed (short* pMap = nativeMap)
+            {
+                processed = NativeAvx2TestHost.NoisePollutionStep(pMap, size);
+            }
+
+            Assert.Equal(size * size, processed);
+            for (int i = 0; i < nativeMap.Length; i++)
+            {
+                Assert.Equal(refOut[i], nativeMap[i]);
+            }
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_GroundPollutionFade_MatchesVanillaDistributionAndClamps()
+        {
+            const int count = 65536;
+            const float fade = 2.35f;
+            var map = new short[count];
+            var orig = new short[count];
+            var rng = new Random(777);
+            for (int i = 0; i < count; i++)
+            {
+                short v = (i % 17 == 0) ? (short)0 : (i % 31 == 0 ? (short)-5 : (i % 23 == 0 ? (short)1 : (short)rng.Next(10, 5000)));
+                map[i] = v;
+                orig[i] = v;
+            }
+
+            int processed;
+            fixed (short* pMap = map)
+            {
+                processed = NativeAvx2TestHost.GroundPollutionFade(pMap, count, fade, 0x12345678u);
+            }
+
+            Assert.Equal(count, processed);
+            long sumDelta = 0;
+            int sampled = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (orig[i] <= 0)
+                {
+                    Assert.Equal(orig[i], map[i]);
+                }
+                else if (orig[i] >= 10)
+                {
+                    int delta = orig[i] - map[i];
+                    Assert.True(delta == 2 || delta == 3, $"Unexpected delta {delta} at index {i}");
+                    sumDelta += delta;
+                    sampled++;
+                }
+                else
+                {
+                    Assert.Equal(0, map[i]);
+                }
+            }
+            double meanFade = (double)sumDelta / sampled;
+            Assert.InRange(meanFade, fade - 0.03, fade + 0.03);
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_AirPollutionStep_MatchesVanillaAdvectionAndDiffusion()
+        {
+            const int pollSize = 256;
+            const int windSize = 64;
+            const float mapSize = 14336f;
+            const float advSpeed = 40f;
+            var rng = new Random(2026);
+
+            var pollNative = new short[pollSize * pollSize];
+            var pollRef = new short[pollSize * pollSize];
+            var scratch = new short[pollSize * pollSize];
+            var wind = new float[windSize * windSize * 2];
+
+            for (int i = 0; i < pollNative.Length; i++)
+            {
+                short v = (short)rng.Next(0, 20000);
+                pollNative[i] = v;
+                pollRef[i] = v;
+            }
+            // Also verify edge index 65535 doesn't OOB
+            pollNative[pollNative.Length - 1] = 25000;
+            pollRef[pollRef.Length - 1] = 25000;
+
+            for (int i = 0; i < windSize * windSize; i++)
+            {
+                wind[i * 2] = (float)(rng.NextDouble() * 4.0 - 2.0);
+                wind[i * 2 + 1] = (float)(rng.NextDouble() * 4.0 - 2.0);
+            }
+
+            // Reference vanilla AirPollutionMoveJob with fade = 0
+            var refScratch = new short[pollSize * pollSize];
+            float cellSize = mapSize / pollSize;
+            for (int i = 0; i < pollSize * pollSize; i++)
+            {
+                int ix = i % pollSize;
+                int iy = i / pollSize;
+                float cx = -0.5f * mapSize + (ix + 0.5f) * cellSize;
+                float cz = -0.5f * mapSize + (iy + 0.5f) * cellSize;
+
+                float wfx = (0.5f + cx / mapSize) * windSize;
+                float wfz = (0.5f + cz / mapSize) * windSize;
+                int wcx = MathUtil.Clamp((int)MathF.Floor(wfx), 0, windSize - 1);
+                int wcz = MathUtil.Clamp((int)MathF.Floor(wfz), 0, windSize - 1);
+                int wnx = Math.Min(windSize - 1, wcx + 1);
+                int wnz = Math.Min(windSize - 1, wcz + 1);
+                float tx = wfx - wcx;
+                float tz = wfz - wcz;
+
+                float vx00 = wind[(wcx + windSize * wcz) * 2];
+                float vx10 = wind[(wnx + windSize * wcz) * 2];
+                float vx01 = wind[(wcx + windSize * wnz) * 2];
+                float vx11 = wind[(wnx + windSize * wnz) * 2];
+                float wvx = Lerp(Lerp(vx00, vx10, tx), Lerp(vx01, vx11, tx), tz);
+
+                float vy00 = wind[(wcx + windSize * wcz) * 2 + 1];
+                float vy10 = wind[(wnx + windSize * wcz) * 2 + 1];
+                float vy01 = wind[(wcx + windSize * wnz) * 2 + 1];
+                float vy11 = wind[(wnx + windSize * wnz) * 2 + 1];
+                float wvy = Lerp(Lerp(vy00, vy10, tx), Lerp(vy01, vy11, tx), tz);
+
+                float ax = cx - advSpeed * wvx;
+                float az = cz - advSpeed * wvy;
+
+                float pfx = (0.5f + ax / mapSize) * pollSize - 0.5f;
+                float pfz = (0.5f + az / mapSize) * pollSize - 0.5f;
+                int pcx = MathUtil.Clamp((int)MathF.Floor(pfx), 0, pollSize - 2);
+                int pcz = MathUtil.Clamp((int)MathF.Floor(pfz), 0, pollSize - 2);
+                float ptx = pfx - pcx;
+                float ptz = pfz - pcz;
+
+                short p00 = pollRef[pcx + pollSize * pcz];
+                short p10 = pollRef[pcx + 1 + pollSize * pcz];
+                short p01 = pollRef[pcx + pollSize * (pcz + 1)];
+                short p11 = pollRef[pcx + 1 + pollSize * (pcz + 1)];
+                float sampled = Lerp(Lerp(p00, p10, ptx), Lerp(p01, p11, ptx), ptz);
+                // Matches AVX2 _mm_packs_epi32 saturation instead of C# unchecked short wraparound on edge extrapolation.
+                refScratch[i] = (short)MathUtil.Clamp((int)MathF.Round(sampled), short.MinValue, short.MaxValue);
+            }
+
+            var refOut = new short[pollSize * pollSize];
+            for (int y = 0; y < pollSize; y++)
+            {
+                for (int x = 0; x < pollSize; x++)
+                {
+                    int idx = y * pollSize + x;
+                    int p = refScratch[idx];
+                    p += x > 0 ? (refScratch[idx - 1] >> 3) : 0;
+                    p += x < pollSize - 1 ? (refScratch[idx + 1] >> 3) : 0;
+                    p += y > 0 ? (refScratch[idx - pollSize] >> 3) : 0;
+                    p += y < pollSize - 1 ? (refScratch[idx + pollSize] >> 3) : 0;
+                    p -= refScratch[idx] >> 1;
+                    refOut[idx] = (short)MathUtil.Clamp(p, 0, 32767);
+                }
+            }
+
+            int processed;
+            fixed (short* pPoll = pollNative)
+            fixed (float* pWind = wind)
+            fixed (short* pScratch = scratch)
+            {
+                processed = NativeAvx2TestHost.AirPollutionStep(
+                    pPoll, pWind, pollSize, windSize, mapSize, advSpeed, 0f, 0xBEEFu, pScratch);
+            }
+
+            Assert.Equal(pollSize * pollSize, processed);
+            int maxDiff = 0;
+            long totalDiff = 0;
+            string firstBad = "";
+            for (int i = 0; i < pollNative.Length; i++)
+            {
+                int diff = Math.Abs(pollNative[i] - refOut[i]);
+                totalDiff += diff;
+                if (diff > maxDiff)
+                {
+                    maxDiff = diff;
+                    firstBad = $"idx={i} (x={i % pollSize}, y={i / pollSize}) native={pollNative[i]} ref={refOut[i]} refScratch={refScratch[i]}";
+                }
+            }
+            double meanDiff = (double)totalDiff / pollNative.Length;
+            Assert.True(maxDiff <= 2, $"AirPollution maxDiff={maxDiff} exceeded 2 rounding units. Worst: {firstBad}");
+            Assert.True(meanDiff < 0.05, $"AirPollution meanDiff={meanDiff:F5} too high.");
+
+            // Also verify non-zero stochastic fade stays strictly in [0, 32767]
+            fixed (short* pPoll = pollNative)
+            fixed (float* pWind = wind)
+            fixed (short* pScratch = scratch)
+            {
+                NativeAvx2TestHost.AirPollutionStep(
+                    pPoll, pWind, pollSize, windSize, mapSize, advSpeed, 3.7f, 0xCAFEBABEu, pScratch);
+            }
+            for (int i = 0; i < pollNative.Length; i++)
+            {
+                Assert.InRange((int)pollNative[i], 0, 32767);
+            }
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_WindPressureSlice_MatchesVanillaAll65536Cells()
+        {
+            const int rx = 64, ry = 64, rz = 16;
+            const int count = rx * ry * rz;
+            const float wx = 1.8f, wy = -0.7f;
+            var rng = new Random(99);
+            var nativeCells = new float[count * 4];
+            var refCells = new float[count * 4];
+            for (int i = 0; i < nativeCells.Length; i++)
+            {
+                float v = (float)(rng.NextDouble() * 10.0 - 5.0);
+                nativeCells[i] = v;
+                refCells[i] = v;
+            }
+
+            // Vanilla C# UpdatePressureJob
+            float wLen = MathF.Sqrt(wx * wx + wy * wy);
+            float nwx = wx / wLen;
+            float nwy = wy / wLen;
+            for (int index = 0; index < count; index++)
+            {
+                int x = index % rx;
+                int y = (index / rx) % ry;
+                int z = index / (rx * ry);
+                bool b0x = x == 0, b0y = y == 0, b0z = z == 0;
+                bool b1x = x >= rx - 1, b1y = y >= ry - 1, b1z = z >= rz - 1;
+                if (!b1x && !b1y && !b1z)
+                {
+                    float p = refCells[index * 4];
+                    p -= refCells[index * 4 + 1] + refCells[index * 4 + 2] + refCells[index * 4 + 3];
+                    if (!b0x) p += refCells[(index - 1) * 4 + 1];
+                    if (!b0y) p += refCells[(index - rx) * 4 + 2];
+                    if (!b0z) p += refCells[(index - rx * ry) * 4 + 3];
+                    refCells[index * 4] = p;
+                }
+                if (b0x || b0y || b1x || b1y)
+                {
+                    float dx = x - rx / 2;
+                    float dy = y - ry / 2;
+                    float len = MathF.Sqrt(dx * dx + dy * dy);
+                    float dot = (dx / len) * nwx + (dy / len) * nwy;
+                    float zPow = MathF.Pow((1f + z) / (1f + rz), 1f / 7f);
+                    float step = 0.1f * (2f - dot);
+                    float target = (40f - 20f * (1f + dot)) * wLen * zPow;
+                    float p = refCells[index * 4];
+                    refCells[index * 4] = target > p ? MathF.Min(target, p + step) : MathF.Max(target, p - step);
+                }
+            }
+
+            int processed;
+            fixed (float* pCells = nativeCells)
+            {
+                processed = NativeAvx2TestHost.WindPressureSlice(pCells, rx, ry, rz, 0, rz, wx, wy);
+            }
+
+            Assert.Equal(count, processed);
+            float maxErr = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                Assert.False(float.IsNaN(nativeCells[i * 4]));
+                float err = MathF.Abs(nativeCells[i * 4] - refCells[i * 4]);
+                if (err > maxErr) maxErr = err;
+                // Velocities must NEVER be mutated
+                Assert.Equal(refCells[i * 4 + 1], nativeCells[i * 4 + 1]);
+                Assert.Equal(refCells[i * 4 + 2], nativeCells[i * 4 + 2]);
+                Assert.Equal(refCells[i * 4 + 3], nativeCells[i * 4 + 3]);
+            }
+            Assert.True(maxErr < 1e-4f, $"WindPressure maxErr={maxErr}");
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_TrafficAmbienceSwap_IsBitExactWithVanilla()
+        {
+            const int count = 4099; // non-multiple of 4 to also verify scalar tail
+            var rng = new Random(555);
+            var cells = new float[count * 2];
+            var origAcc = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                float a = (float)(rng.NextDouble() * 100.0);
+                origAcc[i] = a;
+                cells[i * 2] = a;
+                cells[i * 2 + 1] = -999f;
+            }
+
+            int processed;
+            fixed (float* pCells = cells)
+            {
+                processed = NativeAvx2TestHost.TrafficAmbienceSwap(pCells, count);
+            }
+
+            Assert.Equal(count, processed);
+            for (int i = 0; i < count; i++)
+            {
+                Assert.Equal(0f, cells[i * 2]);
+                Assert.Equal(origAcc[i], cells[i * 2 + 1]);
+            }
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_FrameStatsReduction_MatchesManagedExact()
+        {
+            const int count = 240;
+            var rng = new Random(314);
+            var main = new float[count];
+            var game = new float[count];
+            var render = new float[count];
+            var gpu = new float[count];
+            var delta = new float[count];
+            double refMain = 0, refGame = 0, refRender = 0, refGpu = 0, refDelta = 0;
+            int refGb = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                main[i] = (float)(rng.NextDouble() * 20.0 + 1.0);
+                game[i] = main[i] * 0.7f;
+                render[i] = main[i] * 0.3f;
+                gpu[i] = (float)(rng.NextDouble() * 25.0 + 1.0);
+                delta[i] = MathF.Max(main[i], gpu[i]);
+                refMain += main[i];
+                refGame += game[i];
+                refRender += render[i];
+                refGpu += gpu[i];
+                refDelta += delta[i];
+                if (gpu[i] > main[i]) refGb++;
+            }
+
+            float* sums = stackalloc float[5];
+            int gb = 0;
+            int processed;
+            fixed (float* pMain = main)
+            fixed (float* pGame = game)
+            fixed (float* pRender = render)
+            fixed (float* pGpu = gpu)
+            fixed (float* pDelta = delta)
+            {
+                processed = NativeAvx2TestHost.FrameStatsReduce(pMain, pGame, pRender, pGpu, pDelta, count, sums, &gb);
+            }
+
+            Assert.Equal(count, processed);
+            Assert.Equal(refGb, gb);
+            Assert.True(Math.Abs(sums[0] - refMain) < 1e-2);
+            Assert.True(Math.Abs(sums[1] - refGame) < 1e-2);
+            Assert.True(Math.Abs(sums[2] - refRender) < 1e-2);
+            Assert.True(Math.Abs(sums[3] - refGpu) < 1e-2);
+            Assert.True(Math.Abs(sums[4] - refDelta) < 1e-2);
+        }
+
+        private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+        private static unsafe class NativeAvx2TestHost
+        {
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            private static extern IntPtr LoadLibraryW(string path);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
+            private static extern IntPtr GetProcAddress(IntPtr module, string name);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate uint GetCapsDel();
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int NoiseDel(short* map, int size);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int GroundDel(short* map, int count, float fade, uint seed);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int AirDel(short* poll, float* wind, int ps, int ws, float ms, float adv, float fade, uint seed, short* scratch);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int WindDel(float* cells, int rx, int ry, int rz, int zs, int ze, float wx, float wy);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int TrafficDel(float* cells, int count);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int FrameDel(float* m, float* g, float* r, float* gpu, float* d, int count, float* sums, int* gb);
+
+            private static readonly IntPtr Module;
+            public static readonly GetCapsDel GetCpuCaps;
+            public static readonly NoiseDel NoisePollutionStep;
+            public static readonly GroundDel GroundPollutionFade;
+            public static readonly AirDel AirPollutionStep;
+            public static readonly WindDel WindPressureSlice;
+            public static readonly TrafficDel TrafficAmbienceSwap;
+            public static readonly FrameDel FrameStatsReduce;
+
+            static NativeAvx2TestHost()
+            {
+                string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+                string dllPath = Path.Combine(root, "Native", "BetterFPS_Avx2.dll");
+                Assert.True(File.Exists(dllPath), "Missing native AVX2 DLL at " + dllPath);
+                Module = LoadLibraryW(dllPath);
+                Assert.NotEqual(IntPtr.Zero, Module);
+
+                GetCpuCaps = Bind<GetCapsDel>("bfps_get_cpu_caps");
+                NoisePollutionStep = Bind<NoiseDel>("bfps_noise_pollution_step_avx2");
+                GroundPollutionFade = Bind<GroundDel>("bfps_ground_pollution_fade_avx2");
+                AirPollutionStep = Bind<AirDel>("bfps_air_pollution_step_avx2");
+                WindPressureSlice = Bind<WindDel>("bfps_wind_pressure_slice_avx2");
+                TrafficAmbienceSwap = Bind<TrafficDel>("bfps_traffic_ambience_swap_avx2");
+                FrameStatsReduce = Bind<FrameDel>("bfps_frame_stats_avx2");
+            }
+
+            private static T Bind<T>(string name) where T : class
+            {
+                IntPtr p = GetProcAddress(Module, name);
+                Assert.NotEqual(IntPtr.Zero, p);
+                return (T)(object)Marshal.GetDelegateForFunctionPointer(p, typeof(T));
+            }
         }
 
         [Fact]

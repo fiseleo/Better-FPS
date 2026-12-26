@@ -90,6 +90,7 @@ namespace BetterFPS.Domain
         public bool EnableLateGameSimThrottler { get; set; }
         public int LateGameSimStride { get; set; }
         public bool EnableHalfRateAuxRender { get; set; }
+        public bool EnableAvx2SimKernels { get; set; }
         public int WaterGpuSimInterval { get; set; }
         public bool PauseWaterGpuSimWhenPaused { get; set; }
         public bool ThrottleNonCriticalVisualSystems { get; set; }
@@ -156,6 +157,7 @@ namespace BetterFPS.Domain
                         EnableLateGameSimThrottler = false,
                         LateGameSimStride = 1,
                         EnableHalfRateAuxRender = false,
+                        EnableAvx2SimKernels = true,
                         WaterGpuSimInterval = 1,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = false,
@@ -216,6 +218,7 @@ namespace BetterFPS.Domain
                         EnableLateGameSimThrottler = true,
                         LateGameSimStride = 3,
                         EnableHalfRateAuxRender = true,
+                        EnableAvx2SimKernels = true,
                         WaterGpuSimInterval = 2,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -276,6 +279,7 @@ namespace BetterFPS.Domain
                         EnableLateGameSimThrottler = true,
                         LateGameSimStride = 3,
                         EnableHalfRateAuxRender = true,
+                        EnableAvx2SimKernels = true,
                         WaterGpuSimInterval = 3,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -336,6 +340,7 @@ namespace BetterFPS.Domain
                         EnableLateGameSimThrottler = true,
                         LateGameSimStride = 5,
                         EnableHalfRateAuxRender = true,
+                        EnableAvx2SimKernels = true,
                         WaterGpuSimInterval = 4,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -396,6 +401,7 @@ namespace BetterFPS.Domain
                         EnableLateGameSimThrottler = true,
                         LateGameSimStride = 5,
                         EnableHalfRateAuxRender = true,
+                        EnableAvx2SimKernels = true,
                         WaterGpuSimInterval = 4,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -456,6 +462,7 @@ namespace BetterFPS.Domain
                         EnableLateGameSimThrottler = true,
                         LateGameSimStride = 3,
                         EnableHalfRateAuxRender = true,
+                        EnableAvx2SimKernels = true,
                         WaterGpuSimInterval = 3,
                         PauseWaterGpuSimWhenPaused = true,
                         ThrottleNonCriticalVisualSystems = true,
@@ -1078,7 +1085,9 @@ namespace BetterFPS.Domain
     {
         public List<SystemProfileEntry> TopVanilla { get; set; }
         public List<SystemProfileEntry> TopMods { get; set; }
+        public List<SystemProfileEntry> TopLoadSystems { get; set; }
         public List<PhaseProfileSummary> PhaseTotals { get; set; }
+        public List<PhaseProfileSummary> LoadPhaseTotals { get; set; }
         public int TotalSpikes { get; set; }
         public int TrackedSystemCount { get; set; }
     }
@@ -1128,19 +1137,148 @@ namespace BetterFPS.Domain
             return true;
         }
 
+        public static bool IsLoadPhase(string phaseName)
+        {
+            if (string.IsNullOrEmpty(phaseName))
+                return false;
+
+            return string.Equals(phaseName, "Deserialize", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(phaseName, "PrefabReferences", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(phaseName, "PrefabUpdate", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(phaseName, "LoadSimulation", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(phaseName, "ApplyPrefabs", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string FormatShortTypeName(string fullTypeName)
+        {
+            if (string.IsNullOrEmpty(fullTypeName))
+                return string.Empty;
+
+            int genOpen = fullTypeName.IndexOf("[[", StringComparison.Ordinal);
+            if (genOpen > 0)
+            {
+                string basePart = fullTypeName.Substring(0, genOpen);
+                int tick = basePart.IndexOf('`');
+                if (tick >= 0)
+                    basePart = basePart.Substring(0, tick);
+
+                string shortBase = ExtractSimpleName(basePart);
+                int genClose = FindMatchingDoubleBracket(fullTypeName, genOpen);
+                if (genClose > genOpen + 2)
+                {
+                    // Keep each argument's outer [...] wrapper so SplitGenericArgs handles single-arg generics cleanly.
+                    string argsContent = fullTypeName.Substring(genOpen + 1, genClose - genOpen);
+                    List<string> args = SplitGenericArgs(argsContent);
+                    var formattedArgs = new string[args.Count];
+                    for (int i = 0; i < args.Count; i++)
+                    {
+                        string argType = ExtractAssemblyQualifiedTypeName(args[i]);
+                        formattedArgs[i] = FormatShortTypeName(argType);
+                    }
+                    return shortBase + "<" + string.Join(", ", formattedArgs) + ">";
+                }
+                return shortBase;
+            }
+
+            string clean = ExtractAssemblyQualifiedTypeName(fullTypeName);
+            return ExtractSimpleName(clean);
+        }
+
+        private static string ExtractSimpleName(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName))
+                return string.Empty;
+
+            int dot = typeName.LastIndexOf('.');
+            string name = (dot >= 0 && dot + 1 < typeName.Length) ? typeName.Substring(dot + 1) : typeName;
+            int tick = name.IndexOf('`');
+            if (tick > 0)
+                name = name.Substring(0, tick);
+            return name.Replace('+', '.');
+        }
+
+        private static string ExtractAssemblyQualifiedTypeName(string entry)
+        {
+            if (string.IsNullOrEmpty(entry))
+                return string.Empty;
+
+            int depth = 0;
+            for (int i = 0; i < entry.Length; i++)
+            {
+                char c = entry[i];
+                if (c == '[') depth++;
+                else if (c == ']' && depth > 0) depth--;
+                else if (c == ',' && depth == 0)
+                    return entry.Substring(0, i).Trim();
+            }
+            return entry.Trim();
+        }
+
+        private static int FindMatchingDoubleBracket(string s, int openIdx)
+        {
+            int depth = 0;
+            for (int i = openIdx; i < s.Length; i++)
+            {
+                if (s[i] == '[') depth++;
+                else if (s[i] == ']')
+                {
+                    depth--;
+                    if (depth == 0)
+                        return i - 1 >= openIdx + 2 && s[i - 1] == ']' ? i - 1 : i;
+                }
+            }
+            return -1;
+        }
+
+        private static List<string> SplitGenericArgs(string content)
+        {
+            var result = new List<string>(2);
+            int i = 0;
+            while (i < content.Length)
+            {
+                while (i < content.Length && (content[i] == ' ' || content[i] == ','))
+                    i++;
+                if (i >= content.Length)
+                    break;
+
+                if (content[i] == '[')
+                {
+                    int start = i + 1;
+                    int depth = 1;
+                    i++;
+                    while (i < content.Length && depth > 0)
+                    {
+                        if (content[i] == '[') depth++;
+                        else if (content[i] == ']') depth--;
+                        i++;
+                    }
+                    int len = (i - 1) - start;
+                    if (len > 0)
+                        result.Add(content.Substring(start, len));
+                }
+                else
+                {
+                    int start = i;
+                    int depth = 0;
+                    while (i < content.Length)
+                    {
+                        if (content[i] == '[') depth++;
+                        else if (content[i] == ']' && depth > 0) depth--;
+                        else if (content[i] == ',' && depth == 0) break;
+                        i++;
+                    }
+                    if (i > start)
+                        result.Add(content.Substring(start, i - start).Trim());
+                }
+            }
+            return result;
+        }
+
         public int RegisterKey(string fullTypeName, string assemblyName, string phaseName)
         {
             lock (_sync)
             {
-                string shortName = fullTypeName;
-                if (!string.IsNullOrEmpty(fullTypeName))
-                {
-                    int dot = fullTypeName.LastIndexOf('.');
-                    if (dot >= 0 && dot + 1 < fullTypeName.Length)
-                    {
-                        shortName = fullTypeName.Substring(dot + 1);
-                    }
-                }
+                string shortName = FormatShortTypeName(fullTypeName);
 
                 var slot = new Slot
                 {
@@ -1204,13 +1342,15 @@ namespace BetterFPS.Domain
             }
         }
 
-        public ProfilerSnapshot BuildSnapshot(int maxVanilla, int maxMods)
+        public ProfilerSnapshot BuildSnapshot(int maxVanilla, int maxMods, int maxLoad = 15)
         {
             lock (_sync)
             {
                 var vanilla = new List<SystemProfileEntry>(64);
                 var mods = new List<SystemProfileEntry>(32);
+                var loadSystems = new List<SystemProfileEntry>(32);
                 var phaseMap = new Dictionary<string, PhaseProfileSummary>(StringComparer.Ordinal);
+                var loadPhaseMap = new Dictionary<string, PhaseProfileSummary>(StringComparer.Ordinal);
                 int tracked = 0;
 
                 for (int i = 0; i < _slots.Count; i++)
@@ -1249,6 +1389,19 @@ namespace BetterFPS.Domain
                         LastMs = slot.LastMs
                     };
 
+                    if (IsLoadPhase(slot.PhaseName))
+                    {
+                        loadSystems.Add(entry);
+                        if (!loadPhaseMap.TryGetValue(slot.PhaseName, out PhaseProfileSummary loadSummary))
+                        {
+                            loadSummary = new PhaseProfileSummary { PhaseName = slot.PhaseName };
+                            loadPhaseMap[slot.PhaseName] = loadSummary;
+                        }
+                        loadSummary.TotalAvgMs += avg;
+                        loadSummary.SystemCount++;
+                        continue;
+                    }
+
                     if (slot.IsModSystem)
                         mods.Add(entry);
                     else
@@ -1265,20 +1418,27 @@ namespace BetterFPS.Domain
 
                 vanilla.Sort(CompareByAvgDesc);
                 mods.Sort(CompareByAvgDesc);
+                loadSystems.Sort(CompareByAvgDesc);
 
                 if (maxVanilla > 0 && vanilla.Count > maxVanilla)
                     vanilla.RemoveRange(maxVanilla, vanilla.Count - maxVanilla);
                 if (maxMods > 0 && mods.Count > maxMods)
                     mods.RemoveRange(maxMods, mods.Count - maxMods);
+                if (maxLoad > 0 && loadSystems.Count > maxLoad)
+                    loadSystems.RemoveRange(maxLoad, loadSystems.Count - maxLoad);
 
                 var phases = new List<PhaseProfileSummary>(phaseMap.Values);
                 phases.Sort(ComparePhaseDesc);
+                var loadPhases = new List<PhaseProfileSummary>(loadPhaseMap.Values);
+                loadPhases.Sort(ComparePhaseDesc);
 
                 return new ProfilerSnapshot
                 {
                     TopVanilla = vanilla,
                     TopMods = mods,
+                    TopLoadSystems = loadSystems,
                     PhaseTotals = phases,
+                    LoadPhaseTotals = loadPhases,
                     TotalSpikes = _totalSpikes,
                     TrackedSystemCount = tracked
                 };
@@ -1313,6 +1473,22 @@ namespace BetterFPS.Domain
 
     public sealed class FrameStatsRingBuffer
     {
+        public delegate bool TryReduceFrameStatsDelegate(
+            float[] cpuMain,
+            float[] cpuGame,
+            float[] cpuRender,
+            float[] gpu,
+            float[] delta,
+            int count,
+            out float sumMain,
+            out float sumGame,
+            out float sumRender,
+            out float sumGpu,
+            out float sumDelta,
+            out int gpuBound);
+
+        public static TryReduceFrameStatsDelegate NativeReducer;
+
         private const int Capacity = 240;
 
         private readonly float[] _cpuMain = new float[Capacity];
@@ -1368,17 +1544,33 @@ namespace BetterFPS.Domain
             double sumDelta = 0.0;
             int gpuBound = 0;
 
-            for (int i = 0; i < _count; i++)
+            TryReduceFrameStatsDelegate reducer = NativeReducer;
+            if (reducer != null && _count >= 16 &&
+                reducer(_cpuMain, _cpuGame, _cpuRender, _gpu, _frameDelta, _count,
+                    out float nMain, out float nGame, out float nRender, out float nGpu, out float nDelta, out int nGpuBound))
             {
-                sumMain += _cpuMain[i];
-                sumGame += _cpuGame[i];
-                sumRender += _cpuRender[i];
-                sumGpu += _gpu[i];
-                sumDelta += _frameDelta[i];
-                _sortBuffer[i] = _frameDelta[i];
+                sumMain = nMain;
+                sumGame = nGame;
+                sumRender = nRender;
+                sumGpu = nGpu;
+                sumDelta = nDelta;
+                gpuBound = nGpuBound;
+                Array.Copy(_frameDelta, 0, _sortBuffer, 0, _count);
+            }
+            else
+            {
+                for (int i = 0; i < _count; i++)
+                {
+                    sumMain += _cpuMain[i];
+                    sumGame += _cpuGame[i];
+                    sumRender += _cpuRender[i];
+                    sumGpu += _gpu[i];
+                    sumDelta += _frameDelta[i];
+                    _sortBuffer[i] = _frameDelta[i];
 
-                if (_gpu[i] > _cpuMain[i])
-                    gpuBound++;
+                    if (_gpu[i] > _cpuMain[i])
+                        gpuBound++;
+                }
             }
 
             Array.Sort(_sortBuffer, 0, _count);

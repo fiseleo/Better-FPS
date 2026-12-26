@@ -151,6 +151,9 @@ namespace BetterFPS.Patches
                     ModDiagnostics.Warn("Could not patch SimulationSystem.OnUpdate (missing method/fields)");
                 }
 
+                // 7) Vanilla-only AVX2 + FMA3 native simulation kernels (5 dense-grid systems)
+                Avx2VanillaSimPatches.Apply(_harmony);
+
                 BetterFpsRuntimeState.UpdateSystemTranspiledCount = transpiledCount;
                 BetterFpsRuntimeState.PatchesInstalled = true;
             }

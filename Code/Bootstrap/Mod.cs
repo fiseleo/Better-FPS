@@ -16,7 +16,7 @@ namespace BetterFPS
 {
     public sealed class Mod : IMod
     {
-        public static string DisplayVersion { get; private set; } = "1.0.1";
+        public static string DisplayVersion { get; private set; } = "1.0.2";
         public static string CurrentLocale { get; private set; } = "zh-HANT";
 
         public static void SetCurrentLocale(string locale)
@@ -55,7 +55,10 @@ namespace BetterFPS
             _settings.RegisterInOptionsUI();
             _settings.onSettingsApplied += OnSettingsApplied;
 
-            // Install Harmony patches (UpdateSystem profiler transpiler + 4 root-cause fixes)
+            // Initialize native CPU AVX2 + FMA3 engine before installing Harmony patches
+            NativeAvx2Bridge.Initialize();
+
+            // Install Harmony patches (UpdateSystem profiler transpiler + root-cause fixes + vanilla AVX2 kernels)
             EngineRootCausePatches.ApplyAll();
 
             // Register ECS systems
@@ -90,6 +93,7 @@ namespace BetterFPS
             BetterFpsSettings.OnResetProfilerRequested = null;
 
             EngineRootCausePatches.RemoveAll();
+            NativeAvx2Bridge.Shutdown();
 
             if (_settings != null)
             {

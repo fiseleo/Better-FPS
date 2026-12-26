@@ -92,6 +92,8 @@
     { "key": "option.late_game_sim_stride.desc", "value": "Background simulation divider (1 = off, 3 = 1/3 rate, 5 = 1/5 rate). Always coprime to 16 so zero ECS buckets starve." },
     { "key": "option.half_rate_aux_render.label", "value": "Half-Rate Aux Render & Audio (50Hz)" },
     { "key": "option.half_rate_aux_render.desc", "value": "Runs auxiliary audio, infoview colors, wind texture, and icon layout systems every other frame (imperceptible at 100+ FPS)." },
+    { "key": "option.enable_avx2.label", "value": "CPU AVX2 + FMA3 Sim Kernels (Vanilla Only)" },
+    { "key": "option.enable_avx2.desc", "value": "Accelerates 5 vanilla dense-grid simulation systems (Air/Noise/Ground Pollution, Wind Pressure, Traffic Ambience) plus frame stats reduction with native 256-bit AVX2 + FMA3 kernels. Never touches third-party mods." },
     { "key": "option.decouple_sim.label", "value": "Decouple Sim Pacing (100+ FPS)" },
     { "key": "option.decouple_sim.desc", "value": "Paces SimulationSystem ticks across frames when CPU exceeds target frame time so rendering can hit 100+ FPS." },
     { "key": "option.sim_pacer_max.label", "value": "Sim Pacer Max Interval" },

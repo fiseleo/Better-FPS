@@ -18,6 +18,8 @@ namespace BetterFPS.Infrastructure
             double meshBudgetMb,
             double ramUsedMb,
             double ramTotalMb,
+            double processRamMb,
+            double unityAllocMb,
             bool motionVectorsEnabled,
             int shadowResolution,
             int shadowCascades,
@@ -25,7 +27,13 @@ namespace BetterFPS.Infrastructure
             int shadowBias,
             int waterInterval,
             string activePreset,
-            string shaderTier)
+            string shaderTier,
+            string cpuIsa,
+            bool avx2Active,
+            string avx2Status,
+            long avx2Calls,
+            long avx2Cells,
+            double avx2AvgUs)
         {
             if (string.IsNullOrWhiteSpace(logsDir))
                 throw new ArgumentException("logsDir must not be empty.", nameof(logsDir));
@@ -37,17 +45,17 @@ namespace BetterFPS.Infrastructure
 
             File.WriteAllText(mdPath, BuildMarkdown(
                 frameStats, governor, profiler,
-                meshUsedMb, meshBudgetMb, ramUsedMb, ramTotalMb,
+                meshUsedMb, meshBudgetMb, ramUsedMb, ramTotalMb, processRamMb, unityAllocMb,
                 motionVectorsEnabled, shadowResolution, shadowCascades,
                 shadowDistanceScale, shadowBias, waterInterval,
-                activePreset, shaderTier), Encoding.UTF8);
+                activePreset, shaderTier, cpuIsa, avx2Active, avx2Status, avx2Calls, avx2Cells, avx2AvgUs), Encoding.UTF8);
 
             File.WriteAllText(jsonPath, BuildJson(
                 frameStats, governor, profiler,
-                meshUsedMb, meshBudgetMb, ramUsedMb, ramTotalMb,
+                meshUsedMb, meshBudgetMb, ramUsedMb, ramTotalMb, processRamMb, unityAllocMb,
                 motionVectorsEnabled, shadowResolution, shadowCascades,
                 shadowDistanceScale, shadowBias, waterInterval,
-                activePreset, shaderTier), Encoding.UTF8);
+                activePreset, shaderTier, cpuIsa, avx2Active, avx2Status, avx2Calls, avx2Cells, avx2AvgUs), Encoding.UTF8);
 
             ModDiagnostics.Info("Exported profiler report: " + mdPath);
             return mdPath;
@@ -61,6 +69,8 @@ namespace BetterFPS.Infrastructure
             double meshBudgetMb,
             double ramUsedMb,
             double ramTotalMb,
+            double processRamMb,
+            double unityAllocMb,
             bool motionVectorsEnabled,
             int shadowResolution,
             int shadowCascades,
@@ -68,7 +78,13 @@ namespace BetterFPS.Infrastructure
             int shadowBias,
             int waterInterval,
             string activePreset,
-            string shaderTier)
+            string shaderTier,
+            string cpuIsa,
+            bool avx2Active,
+            string avx2Status,
+            long avx2Calls,
+            long avx2Cells,
+            double avx2AvgUs)
         {
             var sb = new StringBuilder(4096);
             sb.AppendLine("# Better FPS Diagnostic Report");
@@ -93,13 +109,18 @@ namespace BetterFPS.Infrastructure
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Shader Tier: `{0}`", shaderTier));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Shadow Resolution: `{0}` | Cascades: `{1}` | Distance Scale: `{2:F2}` | Shadow LOD Bias: `{3}`", shadowResolution, shadowCascades, shadowDistanceScale, shadowBias));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Motion Vectors Enabled: `{0}` | Water GPU Interval: `{1}`", motionVectorsEnabled, waterInterval));
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Mesh Memory: `{0:F1} / {1:F1} MB` | System RAM: `{2:F1} / {3:F1} MB`", meshUsedMb, meshBudgetMb, ramUsedMb, ramTotalMb));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Mesh Memory: `{0:F1} / {1:F1} MB`", meshUsedMb, meshBudgetMb));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- System RAM (OS): `{0:F1} / {1:F1} MB` | Process RAM (Cities2.exe): `{2:F1} MB` | Unity Heap: `{3:F1} MB`", ramUsedMb, ramTotalMb, processRamMb, unityAllocMb));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Governor LOD Scale: `{0:F2}` | Shadow Dist Scale: `{1:F2}` | PostFX Scale: `{2:F2}` | Shadow Bias Delta: `+{3}`", governor.LodScale, governor.ShadowDistanceScale, governor.PostFxScale, governor.ShadowBiasDelta));
+            sb.AppendLine();
+            sb.AppendLine("## CPU AVX2 / FMA3 Engine");
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Detected ISA: `{0}` | Status: `{1}` | Enabled: `{2}`", cpuIsa ?? "Unknown", avx2Status ?? "Unknown", avx2Active));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Kernel Calls: `{0}` | Total Cells Processed: `{1}` | Avg Kernel Time: `{2:F2} us`", avx2Calls, avx2Cells, avx2AvgUs));
             sb.AppendLine();
 
             if (profiler != null)
             {
-                sb.AppendLine("## Phase Totals");
+                sb.AppendLine("## Phase Totals (Runtime)");
                 sb.AppendLine("| Phase | Total Avg (ms) | Systems |");
                 sb.AppendLine("|---|---:|---:|");
                 for (int i = 0; i < profiler.PhaseTotals.Count; i++)
@@ -109,12 +130,30 @@ namespace BetterFPS.Infrastructure
                 }
                 sb.AppendLine();
 
-                sb.AppendLine("## Top Third-Party Mod Systems");
+                sb.AppendLine("## Top Third-Party Mod Systems (Runtime)");
                 AppendSystemTable(sb, profiler.TopMods);
                 sb.AppendLine();
 
-                sb.AppendLine("## Top Vanilla ECS Systems");
+                sb.AppendLine("## Top Vanilla ECS Systems (Runtime)");
                 AppendSystemTable(sb, profiler.TopVanilla);
+
+                if (profiler.TopLoadSystems != null && profiler.TopLoadSystems.Count > 0)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine("## Load / One-Shot Phases");
+                    if (profiler.LoadPhaseTotals != null && profiler.LoadPhaseTotals.Count > 0)
+                    {
+                        sb.AppendLine("| Phase | Total Avg (ms) | Systems |");
+                        sb.AppendLine("|---|---:|---:|");
+                        for (int i = 0; i < profiler.LoadPhaseTotals.Count; i++)
+                        {
+                            PhaseProfileSummary p = profiler.LoadPhaseTotals[i];
+                            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "| {0} | {1:F3} | {2} |", p.PhaseName, p.TotalAvgMs, p.SystemCount));
+                        }
+                        sb.AppendLine();
+                    }
+                    AppendSystemTable(sb, profiler.TopLoadSystems);
+                }
             }
 
             return sb.ToString();
@@ -147,6 +186,8 @@ namespace BetterFPS.Infrastructure
             double meshBudgetMb,
             double ramUsedMb,
             double ramTotalMb,
+            double processRamMb,
+            double unityAllocMb,
             bool motionVectorsEnabled,
             int shadowResolution,
             int shadowCascades,
@@ -154,7 +195,13 @@ namespace BetterFPS.Infrastructure
             int shadowBias,
             int waterInterval,
             string activePreset,
-            string shaderTier)
+            string shaderTier,
+            string cpuIsa,
+            bool avx2Active,
+            string avx2Status,
+            long avx2Calls,
+            long avx2Cells,
+            double avx2AvgUs)
         {
             var sb = new StringBuilder(4096);
             sb.Append('{');
@@ -180,10 +227,20 @@ namespace BetterFPS.Infrastructure
             sb.Append("\"meshBudgetMb\":").Append(Fmt(meshBudgetMb)).Append(',');
             sb.Append("\"ramUsedMb\":").Append(Fmt(ramUsedMb)).Append(',');
             sb.Append("\"ramTotalMb\":").Append(Fmt(ramTotalMb)).Append(',');
+            sb.Append("\"processRamMb\":").Append(Fmt(processRamMb)).Append(',');
+            sb.Append("\"unityAllocMb\":").Append(Fmt(unityAllocMb)).Append(',');
+            sb.Append("\"cpuIsa\":\"").Append(EscapeJson(cpuIsa)).Append("\",");
+            sb.Append("\"avx2Active\":").Append(avx2Active ? "true" : "false").Append(',');
+            sb.Append("\"avx2Status\":\"").Append(EscapeJson(avx2Status)).Append("\",");
+            sb.Append("\"avx2Calls\":").Append(avx2Calls).Append(',');
+            sb.Append("\"avx2Cells\":").Append(avx2Cells).Append(',');
+            sb.Append("\"avx2AvgUs\":").Append(Fmt(avx2AvgUs)).Append(',');
             sb.Append("\"topMods\":");
             AppendJsonEntries(sb, profiler != null ? profiler.TopMods : null);
             sb.Append(",\"topVanilla\":");
             AppendJsonEntries(sb, profiler != null ? profiler.TopVanilla : null);
+            sb.Append(",\"topLoadSystems\":");
+            AppendJsonEntries(sb, profiler != null ? profiler.TopLoadSystems : null);
             sb.Append('}');
             return sb.ToString();
         }

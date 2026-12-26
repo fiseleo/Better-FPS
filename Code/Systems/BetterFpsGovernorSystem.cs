@@ -42,6 +42,7 @@ namespace BetterFPS.Systems
         private ulong _appliedGcSliceNs;
 
         private double _nextMemoryCheckSec;
+        private bool _wasInActiveGameplay;
 
         public void Initialize(BetterFpsSettings settings)
         {
@@ -60,6 +61,9 @@ namespace BetterFPS.Systems
             BetterFpsRuntimeState.SimTicksSkippedCount = 0;
             BetterFpsRuntimeState.LateGameSimSkippedCount = 0;
             BetterFpsRuntimeState.AuxRenderSkippedCount = 0;
+            System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2KernelCallsCount, 0);
+            System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2CellsProcessedCount, 0);
+            System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2TotalKernelTicks, 0);
             BetterFpsRuntimeState.LastActionMessage = "Stats reset";
         }
 
@@ -69,15 +73,30 @@ namespace BetterFPS.Systems
             {
                 string logsDir = Path.Combine(Application.persistentDataPath, "Logs");
                 FrameStatsSummary frameSummary = _frameStats.GetSummary();
+                BottleneckKind effectiveBottleneck = BetterFpsRuntimeState.CurrentBottleneck;
+                if (effectiveBottleneck == BottleneckKind.None && frameSummary.SampleCount > 0)
+                {
+                    effectiveBottleneck = AdaptiveFpsGovernorCore.ClassifyBottleneck(
+                        frameSummary.AvgCpuMainMs,
+                        frameSummary.AvgCpuGameMs,
+                        frameSummary.AvgCpuRenderMs,
+                        frameSummary.AvgGpuMs);
+                }
+
                 var govOut = new GovernorOutput
                 {
-                    Bottleneck = BetterFpsRuntimeState.CurrentBottleneck,
+                    Bottleneck = effectiveBottleneck,
                     LodScale = BetterFpsRuntimeState.GovernorLodScale,
                     ShadowDistanceScale = BetterFpsRuntimeState.GovernorShadowDistanceScale,
                     ShadowBiasDelta = BetterFpsRuntimeState.GovernorShadowBiasDelta,
                     PostFxScale = BetterFpsRuntimeState.GovernorPostFxScale
                 };
-                ProfilerSnapshot snapshot = SystemProfilerService.Aggregator.BuildSnapshot(25, 25);
+                ProfilerSnapshot snapshot = SystemProfilerService.Aggregator.BuildSnapshot(25, 25, 15);
+
+                long avxCalls = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2KernelCallsCount);
+                long avxCells = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2CellsProcessedCount);
+                long avxTicks = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2TotalKernelTicks);
+                double avxAvgUs = avxCalls > 0 ? NativeAvx2Bridge.TicksToMicroseconds(avxTicks) / avxCalls : 0.0;
 
                 string path = ReportExporter.ExportReport(
                     logsDir,
@@ -88,6 +107,8 @@ namespace BetterFPS.Systems
                     BetterFpsRuntimeState.MeshBudgetMb,
                     BetterFpsRuntimeState.RamUsedMb,
                     BetterFpsRuntimeState.RamTotalMb,
+                    BetterFpsRuntimeState.ProcessRamMb,
+                    BetterFpsRuntimeState.UnityAllocMb,
                     BetterFpsRuntimeState.EffectiveMotionVectorsEnabled,
                     (int)BetterFpsRuntimeState.EffectiveShadowResolution,
                     BetterFpsRuntimeState.EffectiveShadowCascades,
@@ -95,7 +116,13 @@ namespace BetterFPS.Systems
                     BetterFpsRuntimeState.EffectiveShadowBias,
                     BetterFpsRuntimeState.EffectiveWaterGpuSimInterval,
                     BetterFpsRuntimeState.ActivePresetLabel,
-                    BetterFpsRuntimeState.ActiveShaderTierLabel);
+                    BetterFpsRuntimeState.ActiveShaderTierLabel,
+                    BetterFpsRuntimeState.CpuIsaText,
+                    BetterFpsRuntimeState.Avx2Available && BetterFpsRuntimeState.EnableAvx2SimKernels,
+                    BetterFpsRuntimeState.Avx2StatusText,
+                    avxCalls,
+                    avxCells,
+                    avxAvgUs);
 
                 BetterFpsRuntimeState.LastExportedReportPath = path;
                 BetterFpsRuntimeState.LastActionMessage = "Exported: " + Path.GetFileName(path);
@@ -219,11 +246,21 @@ namespace BetterFPS.Systems
 
             // Only run heavy governor/guards during active gameplay (still sample frame stats in menus)
             bool inGame = GameManager.instance != null && GameManager.instance.gameMode == GameMode.Game;
+            bool isLoading = GameManager.instance != null && GameManager.instance.isGameLoading;
+            bool activeGameplay = inGame && !isLoading;
+            if (activeGameplay && !_wasInActiveGameplay)
+            {
+                ResetStats();
+                ModDiagnostics.Info("Auto-reset profiler stats after save load.");
+            }
+            _wasInActiveGameplay = activeGameplay;
+
             SampleFrameTiming(out float cpuMainMs, out float cpuGameMs, out float cpuRenderMs, out float gpuMs, out float deltaMs);
 
             _frameStats.Push(cpuMainMs, cpuGameMs, cpuRenderMs, gpuMs, deltaMs);
             BetterFpsRuntimeState.LatestCpuMainMs = cpuMainMs;
-            BetterFpsRuntimeState.LatestFrameSummary = _frameStats.GetSummary();
+            FrameStatsSummary summary = _frameStats.GetSummary();
+            BetterFpsRuntimeState.LatestFrameSummary = summary;
 
             if (!_settings.EnableMod)
             {
@@ -232,7 +269,7 @@ namespace BetterFPS.Systems
             }
 
             // Governor step
-            bool govActive = inGame && _settings.EnableAdaptiveGovernor;
+            bool govActive = activeGameplay && _settings.EnableAdaptiveGovernor;
             var input = new GovernorInput
             {
                 Enabled = govActive,
@@ -246,7 +283,16 @@ namespace BetterFPS.Systems
             };
 
             GovernorOutput output = _governor.Step(in input);
-            BetterFpsRuntimeState.CurrentBottleneck = output.Bottleneck;
+            BottleneckKind resolvedBottleneck = output.Bottleneck;
+            if (resolvedBottleneck == BottleneckKind.None && summary.SampleCount > 0)
+            {
+                resolvedBottleneck = AdaptiveFpsGovernorCore.ClassifyBottleneck(
+                    summary.AvgCpuMainMs,
+                    summary.AvgCpuGameMs,
+                    summary.AvgCpuRenderMs,
+                    summary.AvgGpuMs);
+            }
+            BetterFpsRuntimeState.CurrentBottleneck = resolvedBottleneck;
             BetterFpsRuntimeState.GovernorLodScale = output.LodScale;
             BetterFpsRuntimeState.GovernorShadowDistanceScale = output.ShadowDistanceScale;
             BetterFpsRuntimeState.GovernorShadowCullingBoost = output.ShadowCullingBoost;
@@ -385,7 +431,7 @@ namespace BetterFPS.Systems
 
         private void UpdateMemoryAndGcGuard(double nowSec)
         {
-            // Managed + Unity native memory approximation
+            // Managed + Unity native memory approximation + real Windows OS / process RAM
             double unityAllocMb = 0.0;
             try
             {
@@ -395,7 +441,24 @@ namespace BetterFPS.Systems
             {
             }
             double managedMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
-            BetterFpsRuntimeState.RamUsedMb = Math.Max(unityAllocMb, managedMb);
+            double unityHeapMb = Math.Max(unityAllocMb, managedMb);
+            BetterFpsRuntimeState.UnityAllocMb = unityHeapMb;
+
+            if (WindowsMemoryInfo.TryReadMemoryMb(
+                out double procWsMb,
+                out double _,
+                out double sysUsedMb,
+                out double sysTotalMb))
+            {
+                if (procWsMb > 0.0) BetterFpsRuntimeState.ProcessRamMb = procWsMb;
+                if (sysUsedMb > 0.0) BetterFpsRuntimeState.RamUsedMb = sysUsedMb;
+                if (sysTotalMb > 0.0) BetterFpsRuntimeState.RamTotalMb = sysTotalMb;
+            }
+            else
+            {
+                BetterFpsRuntimeState.RamUsedMb = unityHeapMb;
+                BetterFpsRuntimeState.ProcessRamMb = unityHeapMb;
+            }
 
             // BatchMeshSystem VRAM mesh guard
             if (_batchMeshSystem != null)

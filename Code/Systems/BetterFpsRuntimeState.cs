@@ -61,8 +61,17 @@ namespace BetterFPS.Systems
         public static volatile bool EnableLateGameSimThrottler = true;
         public static int LateGameSimStride = 3;
         public static volatile bool EnableHalfRateAuxRender = true;
+        public static volatile bool EnableAvx2SimKernels = true;
         public static long LateGameSimSkippedCount;
         public static long AuxRenderSkippedCount;
+
+        // Native CPU AVX2 + FMA3 engine telemetry
+        public static volatile bool Avx2Available;
+        public static string Avx2StatusText = "Uninitialized";
+        public static string CpuIsaText = "Unknown";
+        public static long Avx2KernelCallsCount;
+        public static long Avx2CellsProcessedCount;
+        public static long Avx2TotalKernelTicks;
 
         // Pipeline status for UI
         public static volatile bool LodCrossFadeDisabled;
@@ -94,6 +103,8 @@ namespace BetterFPS.Systems
         public static double MeshBudgetMb = 1024.0;
         public static double RamUsedMb;
         public static double RamTotalMb = 24576.0;
+        public static double ProcessRamMb;
+        public static double UnityAllocMb;
         public static double VramTotalMb = 12288.0;
         public static volatile bool MemoryHighRamPressure;
         public static volatile bool MemoryHighMeshPressure;

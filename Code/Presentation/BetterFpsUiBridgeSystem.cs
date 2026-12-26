@@ -224,6 +224,15 @@ namespace BetterFPS.Presentation
             AppendNum("meshBudget", BetterFpsRuntimeState.MeshBudgetMb, true);
             AppendNum("ramUsed", BetterFpsRuntimeState.RamUsedMb, true);
             AppendNum("ramTotal", BetterFpsRuntimeState.RamTotalMb, true);
+            AppendNum("procRam", BetterFpsRuntimeState.ProcessRamMb, true);
+            AppendNum("unityRam", BetterFpsRuntimeState.UnityAllocMb, true);
+            AppendBool("avx2On", BetterFpsRuntimeState.Avx2Available && BetterFpsRuntimeState.EnableAvx2SimKernels, true);
+            AppendStr("cpuIsa", BetterFpsRuntimeState.CpuIsaText, true);
+            long avxCalls = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2KernelCallsCount);
+            long avxTicks = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2TotalKernelTicks);
+            double avxUs = avxCalls > 0 ? NativeAvx2Bridge.TicksToMicroseconds(avxTicks) / avxCalls : 0.0;
+            AppendInt("avx2Calls", (int)Math.Min(int.MaxValue, avxCalls), true);
+            AppendNum("avx2Us", avxUs, true);
             AppendNum("gcSlice", BetterFpsRuntimeState.IncrementalGcSliceMs, true);
             AppendBool("memPulse", BetterFpsRuntimeState.MemoryUnloadPulsing, true);
             AppendInt("memPulses", BetterFpsRuntimeState.MemoryUnloadPulseCount, true);

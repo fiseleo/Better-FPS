@@ -249,6 +249,7 @@ namespace BetterFPS.Systems
             BetterFpsRuntimeState.EnableLateGameSimThrottler = s.EnableLateGameSimThrottler;
             BetterFpsRuntimeState.LateGameSimStride = CoprimeThrottlePolicy.NormalizeCoprimeStride(s.LateGameSimStride);
             BetterFpsRuntimeState.EnableHalfRateAuxRender = s.EnableHalfRateAuxRender;
+            BetterFpsRuntimeState.EnableAvx2SimKernels = s.EnableAvx2SimKernels;
             BetterFpsRuntimeState.ActivePresetLabel = s.ActivePreset.ToString();
             BetterFpsRuntimeState.ActiveShaderTierLabel = s.ShaderQualityTier.ToString();
 

@@ -1,3 +1,11 @@
+- Release v1.0.2
+- Add native 256-bit CPU AVX2 and FMA3 acceleration engine for 5 vanilla CS2 dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) plus AVX2 frame-stats reduction, with safe CPUID and XGETBV detection and zero external DLL dependencies
+- Guarantee strictly vanilla-only behavior: third-party mod systems are explicitly excluded from throttling and AVX2 interception
+- Fix profiler report bug 1: separate one-shot load phases (Deserialize, PrefabReferences, PrefabUpdate, LoadSimulation, ApplyPrefabs) into their own section and auto-reset runtime stats once after save load completes
+- Fix profiler report bug 2: format closed generic ECS system names cleanly (e.g. ReadSystem of AirPollution) instead of truncated assembly metadata
+- Fix profiler report bug 3: read real Windows OS RAM (GlobalMemoryStatusEx) and Cities2.exe working-set RAM (K32GetProcessMemoryInfo) alongside Unity Heap, and always classify Bottleneck when frame samples exist
+- Show CPU AVX2/FMA3 status and kernel telemetry in the Pipeline tab and Process RAM plus Unity Heap in the Memory tab
+
 - Release v1.0.1
 - Fix grass clipping through roads: keep vanilla terrain tessellation intact by default (new OverrideTerrainTessellation toggle) and never force-enable disabled VegetationRenderSystem prototype
 - Fix visual artifacts in HighQuality100Fps preset: restore ShaderQualityTier EngineDefault, keep 4-cascade shadow structure intact, preserve lodCrossFade, clamp Governor visual caps (PostFX min 0.65, ShadowCulling max 1.5x, ShadowBiasDelta max +1), and raise LOD floor to 0.55

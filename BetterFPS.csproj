@@ -5,6 +5,7 @@
         <PublishConfigurationPath>Properties\PublishConfiguration.xml</PublishConfigurationPath>
         <AssemblyName>BetterFPS</AssemblyName>
         <RootNamespace>BetterFPS</RootNamespace>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- Imports must be after PropertyGroup block -->
@@ -85,6 +86,12 @@
             <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
             <Link>Localization\%(RecursiveDir)%(Filename)%(Extension)</Link>
         </Content>
+    </ItemGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="Native\BetterFPS_Avx2.dll">
+            <LogicalName>BetterFPS.Native.BetterFPS_Avx2.dll</LogicalName>
+        </EmbeddedResource>
     </ItemGroup>
 
     <ItemGroup>

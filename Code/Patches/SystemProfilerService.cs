@@ -156,7 +156,18 @@ namespace BetterFPS.Patches
             {
                 if (!ThrottleCache.TryGetValue(system, out entry))
                 {
-                    string fullName = system.GetType().FullName ?? string.Empty;
+                    Type type = system.GetType();
+                    string asmName = type.Assembly.GetName().Name ?? string.Empty;
+
+                    // Strictly vanilla-only guarantee: NEVER throttle or alter third-party mod systems.
+                    if (SystemProfilerAggregator.ClassifyIsModSystem(asmName))
+                    {
+                        entry = new ThrottleEntry(ThrottleCategory.None);
+                        ThrottleCache[system] = entry;
+                        return false;
+                    }
+
+                    string fullName = type.FullName ?? string.Empty;
                     ThrottleCategory cat = ThrottleCategory.None;
 
                     if (LateGameSimTier1Names.Contains(fullName))

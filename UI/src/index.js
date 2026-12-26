@@ -489,6 +489,11 @@ function BetterFpsDashboard() {
           "div",
           null,
           React.createElement(StatusRow, { label: L("Harmony Patches", "Harmony \u4fee\u6b63\u639b\u920e"), value: d.patchOk ? "ACTIVE" : "INACTIVE", color: d.patchOk ? "#4ade80" : "#f87171" }),
+          React.createElement(StatusRow, {
+            label: L("CPU AVX2+FMA3", "CPU AVX2+FMA3 \u52a0\u901f"),
+            value: d.avx2On ? `ON (${d.avx2Calls || 0} | ${num(d.avx2Us, 1)}us)` : `OFF (${d.cpuIsa || "N/A"})`,
+            color: d.avx2On ? "#4ade80" : "#94a3b8"
+          }),
           React.createElement(StatusRow, { label: L("Shader Quality Tier", "Shader \u54c1\u8cea\u968e\u5c64"), value: d.shaderTier || "Default" }),
           React.createElement(StatusRow, { label: L("Shadow Cascades", "\u9670\u5f71\u7d1a\u806f\u5c64\u6578"), value: `${d.cascades || 4}` }),
           React.createElement(StatusRow, { label: L("Shadow Distance Scale", "\u9670\u5f71\u8ddd\u96e2\u500d\u7387"), value: `${num((d.shadowDist || 1) * 100, 0)}%` }),
@@ -521,6 +526,8 @@ function BetterFpsDashboard() {
             maxMs: 100,
             color: ramPct > 88 ? "#f87171" : ramPct > 75 ? "#fbbf24" : "#38bdf8"
           }),
+          React.createElement(StatusRow, { label: L("Process RAM (CS2)", "\u904a\u6232\u7a0b\u5e8f RAM (CS2)"), value: `${num(d.procRam, 0)} MB`, color: "#93c5fd" }),
+          React.createElement(StatusRow, { label: L("Unity Heap", "Unity \u5167\u90e8\u914d\u7f6e"), value: `${num(d.unityRam, 0)} MB`, color: "#94a3b8" }),
           React.createElement(StatusRow, { label: L("Pressure Warning", "\u58d3\u529b\u8b66\u544a"), value: d.memWarn ? "HIGH" : "OK", color: d.memWarn ? "#f87171" : "#4ade80" }),
           React.createElement(StatusRow, { label: L("Unload Pulse Active", "\u5378\u8f09\u8108\u885d\u72c0\u614b"), value: d.memPulse ? "PULSING" : "IDLE", color: d.memPulse ? "#fbbf24" : "#94a3b8" }),
           React.createElement(StatusRow, { label: L("Total Unload Pulses", "\u7d2f\u8a08\u5378\u8f09\u6b21\u6578"), value: `${d.memPulses || 0}` }),

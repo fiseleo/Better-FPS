@@ -6,8 +6,9 @@
 
 A performance diagnostics and root-cause optimization mod for **Cities: Skylines II 1.7**.
 
-### Key Features (v1.0.0)
-- **Real-Time System and Frame Profiler**: Low-overhead Harmony transpiler on `Game.UpdateSystem.Update` separating **Vanilla ECS Systems** vs **Third-Party Mod Systems**, with phase totals, Avg/P95/Max/Spikes, and Markdown + JSON report export (`Logs/BetterFPS_Report_*.md`).
+### Key Features (v1.0.2)
+- **Native 256-bit CPU AVX2 and FMA3 Sim Engine (Vanilla Only)**: Safely probes CPUID and XGETBV, then accelerates 5 vanilla dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) asynchronously on Unity Job worker threads plus AVX2 frame-stats reduction. Never modifies third-party mods.
+- **Real-Time System and Frame Profiler**: Low-overhead Harmony transpiler on `Game.UpdateSystem.Update` separating **Vanilla ECS Systems** vs **Third-Party Mod Systems** and **Load / One-Shot Phases** (`Deserialize`, `PrefabReferences`, `PrefabUpdate`), with clean generic type formatting, real Windows OS/Process RAM, Avg/P95/Max/Spikes, and Markdown + JSON report export (`Logs/BetterFPS_Report_*.md`).
 - **High-Quality 100+ FPS Late-Game Mode**: Default `HighQuality100Fps` preset preserves volumetric clouds, atmospheric fog, SSAO, SSR, and crisp 2048px shadows while accelerating late-game mega-cities.
 - **Coprime Background Simulation Scaler**: Throttles non-movement background systems (pets, wildlife, statistics counters, wind, snow, tree growth; plus pollution and happiness under CPU load) using strides coprime to 16 (`1/3`, `1/5`) so zero ECS buckets starve. Never touches vehicle/pedestrian movement or pathfinding.
 - **50Hz Auxiliary Render and Audio Throttling**: Runs auxiliary audio, infoview colors, wind texture, and icon layout systems every other frame for invisible CPU savings at high refresh rates.
@@ -28,10 +29,18 @@ A performance diagnostics and root-cause optimization mod for **Cities: Skylines
   <Thumbnail Value="Properties/Thumbnail.png" />
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="1.0.1" />
+  <ModVersion Value="1.0.2" />
   <GameVersion Value="1.7.*" />
   <RequiredDLC Value="" />
-  <ChangeLog>- Release v1.0.1
+  <ChangeLog>- Release v1.0.2
+- Add native 256-bit CPU AVX2 and FMA3 acceleration engine for 5 vanilla CS2 dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) plus AVX2 frame-stats reduction, with safe CPUID and XGETBV detection and zero external DLL dependencies
+- Guarantee strictly vanilla-only behavior: third-party mod systems are explicitly excluded from throttling and AVX2 interception
+- Fix profiler report bug 1: separate one-shot load phases (Deserialize, PrefabReferences, PrefabUpdate, LoadSimulation, ApplyPrefabs) into their own section and auto-reset runtime stats once after save load completes
+- Fix profiler report bug 2: format closed generic ECS system names cleanly (e.g. ReadSystem of AirPollution) instead of truncated assembly metadata
+- Fix profiler report bug 3: read real Windows OS RAM (GlobalMemoryStatusEx) and Cities2.exe working-set RAM (K32GetProcessMemoryInfo) alongside Unity Heap, and always classify Bottleneck when frame samples exist
+- Show CPU AVX2/FMA3 status and kernel telemetry in the Pipeline tab and Process RAM plus Unity Heap in the Memory tab
+
+- Release v1.0.1
 - Fix grass clipping through roads: keep vanilla terrain tessellation intact by default (new OverrideTerrainTessellation toggle) and never force-enable disabled VegetationRenderSystem prototype
 - Fix visual artifacts in HighQuality100Fps preset: restore ShaderQualityTier EngineDefault, keep 4-cascade shadow structure intact, preserve lodCrossFade, clamp Governor visual caps (PostFX min 0.65, ShadowCulling max 1.5x, ShadowBiasDelta max +1), and raise LOD floor to 0.55
 - Fix boot race where Smart Motion Vectors could briefly turn off before temporal flags refreshed
