@@ -30,9 +30,9 @@ namespace BetterFPS.Systems
         public static float EffectiveShadowDistanceScale = 0.60f;
         public static int EffectiveShadowBias = 1;
 
-        // Motion vectors safety cache (refreshed by RenderController ~2 Hz)
+        // Motion vectors safety cache (safe-default ON until RefreshTemporalConsumerFlags confirms)
         public static volatile bool SmartDisableMotionVectors = true;
-        public static volatile bool IsUpscalerActive;
+        public static volatile bool IsUpscalerActive = true;
         public static volatile bool IsTaaActive;
         public static volatile bool IsMotionBlurActive;
         public static volatile bool IsVolumetricReprojectionActive;

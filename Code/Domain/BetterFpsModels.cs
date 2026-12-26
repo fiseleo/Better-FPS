@@ -69,6 +69,7 @@ namespace BetterFPS.Domain
         public bool DisableTransparentSsr { get; set; }
         public bool DisableDepthOfField { get; set; }
         public bool DisableMotionBlur { get; set; }
+        public bool OverrideTerrainTessellation { get; set; }
         public int TerrainFinalTessellation { get; set; }
         public int TerrainTargetPatchSize { get; set; }
         public bool DisableWaterFlow { get; set; }
@@ -134,6 +135,7 @@ namespace BetterFPS.Domain
                         DisableTransparentSsr = false,
                         DisableDepthOfField = false,
                         DisableMotionBlur = true,
+                        OverrideTerrainTessellation = false,
                         TerrainFinalTessellation = 4,
                         TerrainTargetPatchSize = 12,
                         DisableWaterFlow = false,
@@ -193,15 +195,16 @@ namespace BetterFPS.Domain
                         DisableTransparentSsr = true,
                         DisableDepthOfField = true,
                         DisableMotionBlur = true,
-                        TerrainFinalTessellation = 3,
-                        TerrainTargetPatchSize = 20,
+                        OverrideTerrainTessellation = false,
+                        TerrainFinalTessellation = 4,
+                        TerrainTargetPatchSize = 12,
                         DisableWaterFlow = false,
                         WaterMaxTessellation = 5.0f,
                         DisableFoliageVfx = false,
                         DisableOutlinesMsaa = false,
                         ShadowResolutionOverride = 2048,
                         DisableShadows = false,
-                        CascadeShadowSplitCount = 3,
+                        CascadeShadowSplitCount = 4,
                         ShadowDistanceScale = 0.60f,
                         ShadowLodBias = 1,
                         FixShadowCullingResolutionBug = true,
@@ -252,15 +255,16 @@ namespace BetterFPS.Domain
                         DisableTransparentSsr = true,
                         DisableDepthOfField = true,
                         DisableMotionBlur = true,
-                        TerrainFinalTessellation = 2,
-                        TerrainTargetPatchSize = 32,
+                        OverrideTerrainTessellation = false,
+                        TerrainFinalTessellation = 4,
+                        TerrainTargetPatchSize = 12,
                         DisableWaterFlow = true,
                         WaterMaxTessellation = 3.0f,
                         DisableFoliageVfx = false,
                         DisableOutlinesMsaa = true,
                         ShadowResolutionOverride = 2048,
                         DisableShadows = false,
-                        CascadeShadowSplitCount = 2,
+                        CascadeShadowSplitCount = 4,
                         ShadowDistanceScale = 0.42f,
                         ShadowLodBias = 2,
                         FixShadowCullingResolutionBug = true,
@@ -311,6 +315,7 @@ namespace BetterFPS.Domain
                         DisableTransparentSsr = true,
                         DisableDepthOfField = true,
                         DisableMotionBlur = true,
+                        OverrideTerrainTessellation = true,
                         TerrainFinalTessellation = 2,
                         TerrainTargetPatchSize = 48,
                         DisableWaterFlow = true,
@@ -370,6 +375,7 @@ namespace BetterFPS.Domain
                         DisableTransparentSsr = true,
                         DisableDepthOfField = true,
                         DisableMotionBlur = true,
+                        OverrideTerrainTessellation = true,
                         TerrainFinalTessellation = 2,
                         TerrainTargetPatchSize = 48,
                         DisableWaterFlow = true,
@@ -410,12 +416,12 @@ namespace BetterFPS.Domain
                     return new PresetProfile
                     {
                         Preset = PerformancePreset.HighQuality100Fps,
-                        ShaderQualityTier = ShaderQualityTier.Medium,
-                        ForceDisableLodCrossFade = true,
-                        LodScaleMultiplier = 0.78f,
-                        ZoomOutLodTaper = 0.28f,
-                        CameraMotionLodDip = 0.14f,
-                        MaxLightCountOverride = 3072,
+                        ShaderQualityTier = ShaderQualityTier.EngineDefault,
+                        ForceDisableLodCrossFade = false,
+                        LodScaleMultiplier = 0.88f,
+                        ZoomOutLodTaper = 0.20f,
+                        CameraMotionLodDip = 0.10f,
+                        MaxLightCountOverride = 4096,
                         SmartDisableMotionVectors = true,
                         OverridePostProcessing = true,
                         DisableVolumetricClouds = false,
@@ -429,20 +435,21 @@ namespace BetterFPS.Domain
                         DisableTransparentSsr = true,
                         DisableDepthOfField = true,
                         DisableMotionBlur = true,
-                        TerrainFinalTessellation = 3,
-                        TerrainTargetPatchSize = 24,
+                        OverrideTerrainTessellation = false,
+                        TerrainFinalTessellation = 4,
+                        TerrainTargetPatchSize = 12,
                         DisableWaterFlow = false,
-                        WaterMaxTessellation = 3.5f,
+                        WaterMaxTessellation = 4.0f,
                         DisableFoliageVfx = false,
                         DisableOutlinesMsaa = true,
                         ShadowResolutionOverride = 2048,
                         DisableShadows = false,
-                        CascadeShadowSplitCount = 3,
-                        ShadowDistanceScale = 0.55f,
-                        ShadowLodBias = 2,
+                        CascadeShadowSplitCount = 4,
+                        ShadowDistanceScale = 0.75f,
+                        ShadowLodBias = 1,
                         FixShadowCullingResolutionBug = true,
-                        ShadowCullingMultiplier = 2.0f,
-                        AltitudeShadowCullingBoost = 1.0f,
+                        ShadowCullingMultiplier = 1.35f,
+                        AltitudeShadowCullingBoost = 0.50f,
                         DisableTerrainCastShadows = true,
                         DecoupleSimForHighFps = true,
                         SimPacerMaxInterval = 4,
@@ -456,8 +463,8 @@ namespace BetterFPS.Domain
                         PreferredUpscalerQuality = UpscalerQualityChoice.Balanced,
                         EnableAdaptiveGovernor = true,
                         TargetFps = 105,
-                        GovernorMinLod = 0.42f,
-                        GovernorMinShadowDistanceScale = 0.35f,
+                        GovernorMinLod = 0.55f,
+                        GovernorMinShadowDistanceScale = 0.55f,
                         GovernorAllowSimPreferenceSwitch = true,
                         EnableVramMeshGuard = true,
                         StrictMeshMemoryBudget = true,
@@ -888,31 +895,31 @@ namespace BetterFPS.Domain
             switch (kind)
             {
                 case BottleneckKind.GpuBound:
-                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.85f, minLod, 1.0f);
-                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step * 1.15f, minShadow, 1.0f);
-                    _postFxScale = MathUtil.Clamp(_postFxScale - step * 1.25f, 0.30f, 1.0f);
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.70f, minLod, 1.0f);
+                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step * 0.90f, minShadow, 1.0f);
+                    _postFxScale = MathUtil.Clamp(_postFxScale - step * 0.80f, 0.65f, 1.0f);
                     break;
 
                 case BottleneckKind.CpuRenderBound:
-                    _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat + 0.5f + severity * 0.5f, 0f, 2.0f);
-                    _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost + step * 2.5f, 1.0f, 2.5f);
-                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step, minShadow, 1.0f);
-                    _lightCountScale = MathUtil.Clamp(_lightCountScale - step * 1.5f, 0.25f, 1.0f);
-                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.80f, minLod, 1.0f);
+                    _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat + 0.35f + severity * 0.35f, 0f, 1.0f);
+                    _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost + step * 1.5f, 1.0f, 1.5f);
+                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step * 0.75f, minShadow, 1.0f);
+                    _lightCountScale = MathUtil.Clamp(_lightCountScale - step * 1.1f, 0.50f, 1.0f);
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.60f, minLod, 1.0f);
                     break;
 
                 case BottleneckKind.CpuGameBound:
                     _requestFrameRateSimPref = true;
                     _waterIntervalDeltaFloat = MathUtil.Clamp(_waterIntervalDeltaFloat + 0.5f + severity * 0.5f, 0f, 3.0f);
-                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.45f, minLod, 1.0f);
-                    _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat + 0.35f, 0f, 2.0f);
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.35f, minLod, 1.0f);
+                    _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat + 0.25f, 0f, 1.0f);
                     break;
 
                 default:
-                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.6f, minLod, 1.0f);
-                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step * 0.6f, minShadow, 1.0f);
-                    _postFxScale = MathUtil.Clamp(_postFxScale - step * 0.6f, 0.35f, 1.0f);
-                    _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost + step, 1.0f, 2.0f);
+                    _lodScale = MathUtil.Clamp(_lodScale - step * 0.5f, minLod, 1.0f);
+                    _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale - step * 0.5f, minShadow, 1.0f);
+                    _postFxScale = MathUtil.Clamp(_postFxScale - step * 0.45f, 0.65f, 1.0f);
+                    _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost + step * 0.75f, 1.0f, 1.5f);
                     break;
             }
         }
@@ -921,10 +928,10 @@ namespace BetterFPS.Domain
         {
             _lodScale = MathUtil.Clamp(_lodScale + 0.03f, 0.20f, 1.0f);
             _shadowDistanceScale = MathUtil.Clamp(_shadowDistanceScale + 0.03f, 0.20f, 1.0f);
-            _postFxScale = MathUtil.Clamp(_postFxScale + 0.04f, 0.30f, 1.0f);
-            _lightCountScale = MathUtil.Clamp(_lightCountScale + 0.05f, 0.25f, 1.0f);
-            _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost - 0.08f, 1.0f, 2.5f);
-            _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat - 0.25f, 0f, 2.0f);
+            _postFxScale = MathUtil.Clamp(_postFxScale + 0.04f, 0.65f, 1.0f);
+            _lightCountScale = MathUtil.Clamp(_lightCountScale + 0.05f, 0.50f, 1.0f);
+            _shadowCullingBoost = MathUtil.Clamp(_shadowCullingBoost - 0.08f, 1.0f, 1.5f);
+            _shadowBiasDeltaFloat = MathUtil.Clamp(_shadowBiasDeltaFloat - 0.25f, 0f, 1.0f);
             _waterIntervalDeltaFloat = MathUtil.Clamp(_waterIntervalDeltaFloat - 0.25f, 0f, 3.0f);
 
             if (_lodScale >= 0.98f && _shadowDistanceScale >= 0.98f && _waterIntervalDeltaFloat <= 0.01f)

@@ -70,6 +70,8 @@
     { "key": "option.disable_ssao.desc", "value": "關閉環境光遮蔽以釋放最大 GPU 效能。" },
     { "key": "option.disable_ssr.label", "value": "完全關閉 SSR" },
     { "key": "option.disable_ssr.desc", "value": "關閉不透明與透明材質的螢幕空間反射。" },
+    { "key": "option.override_terrain_tess.label", "value": "覆寫地形曲面細分" },
+    { "key": "option.override_terrain_tess.desc", "value": "建議維持關閉，避免地形三角網格變粗導致草皮穿過馬路。僅在極致幀率模式才開啟。" },
     { "key": "option.terrain_tess.label", "value": "地形最終細分等級" },
     { "key": "option.terrain_tess.desc", "value": "控制地形網格曲面細分（2 最快，原版 High 為 4）。" },
     { "key": "option.terrain_patch.label", "value": "地形區塊大小" },

@@ -73,7 +73,9 @@ namespace BetterFPS.Systems
         private bool _origShadowsEnabled;
         private int _origShadowResolution;
         private MSAASamples _origOutlinesMsaa;
-        private bool _origVegetationEnabled = true;
+        private bool _origGraphicsVSync;
+        private bool _appliedGraphicsVSyncFalse;
+        private bool _origVegetationEnabled;
         private bool _hadAppliedOverrides;
         private int _appliedShaderTier = -1;
         private float _appliedShadowDistanceScale = -1f;
@@ -84,7 +86,6 @@ namespace BetterFPS.Systems
         private int _appliedVSync = -1;
         private bool _appliedTerrainCastShadows = true;
         private bool _appliedWaterFlow = true;
-        private bool _appliedVegetationEnabled = true;
         private int _appliedShadowResolution = -1;
         private bool _appliedShadowsEnabled = true;
         private bool _appliedOutlinesDisabled;
@@ -100,6 +101,7 @@ namespace BetterFPS.Systems
             if (_settings != null)
             {
                 SyncStaticSettings(_settings);
+                RefreshTemporalConsumerFlags();
             }
         }
 
@@ -288,6 +290,7 @@ namespace BetterFPS.Systems
                     {
                         _origVegetationEnabled = _vegetationRenderSystem.Enabled;
                     }
+                    _origGraphicsVSync = graphics.vSync;
                     _hasCapturedOriginalQuality = true;
                 }
             }
@@ -391,7 +394,7 @@ namespace BetterFPS.Systems
                 }
             }
 
-            // 2) VSync override
+            // 2) VSync override (also update SharedSettings.graphics.vSync so benchmarks respect VSync Off)
             if (_settings.DisableVSync)
             {
                 if (_appliedVSync != 0)
@@ -399,11 +402,23 @@ namespace BetterFPS.Systems
                     QualitySettings.vSyncCount = 0;
                     _appliedVSync = 0;
                 }
+                var gfx = SharedSettings.instance?.graphics;
+                if (gfx != null && gfx.vSync)
+                {
+                    gfx.vSync = false;
+                    _appliedGraphicsVSyncFalse = true;
+                }
             }
             else if (_appliedVSync == 0 && _hasCapturedOriginalRendering)
             {
                 QualitySettings.vSyncCount = _origVSyncCount;
                 _appliedVSync = _origVSyncCount;
+                if (_appliedGraphicsVSyncFalse)
+                {
+                    var gfx = SharedSettings.instance?.graphics;
+                    if (gfx != null) gfx.vSync = _origGraphicsVSync;
+                    _appliedGraphicsVSyncFalse = false;
+                }
             }
 
             // 3) Shader Quality Tier (PC-hidden ExtraQualitySettings keywords)
@@ -437,14 +452,11 @@ namespace BetterFPS.Systems
                 _appliedWaterFlow = wantWaterFlow;
             }
 
-            if (_vegetationRenderSystem != null)
+            // NEVER enable VegetationRenderSystem (it defaults to false in CS2 1.7 and spawns
+            // unfinished FoliageVFX grass across roads!). Only ensure it stays off when requested.
+            if (_vegetationRenderSystem != null && _settings.DisableFoliageVfx && _vegetationRenderSystem.Enabled)
             {
-                bool wantVeg = !_settings.DisableFoliageVfx;
-                if (wantVeg != _appliedVegetationEnabled)
-                {
-                    _vegetationRenderSystem.Enabled = wantVeg;
-                    _appliedVegetationEnabled = wantVeg;
-                }
+                _vegetationRenderSystem.Enabled = false;
             }
 
             // 5b) Dirty-checked ShadowsQualitySettings (disable / resolution override) and Outlines MSAA
@@ -614,13 +626,15 @@ namespace BetterFPS.Systems
 
             _appliedPostFxActive = true;
 
-            // Fog & Volumetrics
+            // Fog & Volumetrics (keep floor >= 0.18 when enabled to avoid noisy/flickering fog voxels)
             if (_fog != null)
             {
-                float fogBudget = MathUtil.Clamp(_settings.VolumetricFogBudget * pfxScale, 0f, 1f);
-                bool fogOn = fogBudget > 0.005f;
+                bool fogOn = _settings.VolumetricFogBudget > 0.005f;
+                float fogBudget = fogOn
+                    ? MathUtil.Clamp(_settings.VolumetricFogBudget * pfxScale, 0.18f, 1f)
+                    : 0f;
                 _fog.enableVolumetricFog.Override(fogOn);
-                SetInternalFloatParam(_fog, FogBudgetField, fogOn ? fogBudget : 0f, true);
+                SetInternalFloatParam(_fog, FogBudgetField, fogBudget, true);
                 if (fogOn && fogBudget <= 0.35f)
                 {
                     _fog.denoisingMode.Override(FogDenoisingMode.Gaussian);
@@ -661,7 +675,7 @@ namespace BetterFPS.Systems
                     _cloudLayer.layerA.castShadows.overrideState = false;
             }
 
-            // SSAO
+            // SSAO (override quality=3/Custom so HDRP actually honors m_FullResolution & m_StepCount!)
             bool disableSsao = _settings.DisableSsao;
             BetterFpsRuntimeState.SsaoDisabled = disableSsao;
             if (_ssao != null)
@@ -669,17 +683,19 @@ namespace BetterFPS.Systems
                 if (disableSsao)
                 {
                     _ssao.intensity.Override(0f);
+                    _ssao.quality.overrideState = false;
                 }
                 else
                 {
                     _ssao.intensity.overrideState = false;
+                    _ssao.quality.Override(3);
                     SetInternalBoolParam(_ssao, SsaoFullResField, !_settings.SsaoHalfResolution, true);
                     int steps = MathUtil.Clamp((int)Math.Round(_settings.SsaoStepCount * pfxScale), 2, 16);
                     SetInternalIntParam(_ssao, SsaoStepCountField, steps, true);
                 }
             }
 
-            // SSR
+            // SSR (override quality=3/Custom so HDRP actually honors m_RayMaxIterations!)
             bool disableSsr = _settings.DisableSsr;
             BetterFpsRuntimeState.SsrDisabled = disableSsr;
             if (_ssr != null)
@@ -688,10 +704,12 @@ namespace BetterFPS.Systems
                 {
                     _ssr.enabled.Override(false);
                     _ssr.enabledTransparent.Override(false);
+                    _ssr.quality.overrideState = false;
                 }
                 else
                 {
                     _ssr.enabled.overrideState = false;
+                    _ssr.quality.Override(3);
                     int raySteps = MathUtil.Clamp((int)Math.Round(_settings.SsrMaxRaySteps * pfxScale), 4, 64);
                     SetInternalIntParam(_ssr, SsrRayMaxField, raySteps, true);
                     if (_settings.DisableTransparentSsr)
@@ -710,26 +728,36 @@ namespace BetterFPS.Systems
                     _dof.focusMode.overrideState = false;
             }
 
-            // Motion Blur
+            // Motion Blur (override quality=3/Custom when active so m_SampleCount applies)
             if (_motionBlur != null)
             {
                 if (_settings.DisableMotionBlur)
                 {
                     _motionBlur.intensity.Override(0f);
+                    _motionBlur.quality.Override(3);
                     SetInternalIntParam(_motionBlur, MotionBlurSampleCountField, 2, true);
                 }
                 else
                 {
                     _motionBlur.intensity.overrideState = false;
+                    _motionBlur.quality.overrideState = false;
                     SetInternalIntParam(_motionBlur, MotionBlurSampleCountField, 8, false);
                 }
             }
 
-            // Terrain Tessellation
+            // Terrain Tessellation (ONLY override when explicitly enabled — prevents grass clipping through roads!)
             if (_terrainRendering != null)
             {
-                _terrainRendering.finalTessellation.Override(MathUtil.Clamp(_settings.TerrainFinalTessellation, 2, 5));
-                _terrainRendering.targetPatchSize.Override(MathUtil.Clamp(_settings.TerrainTargetPatchSize, 12, 64));
+                if (_settings.OverrideTerrainTessellation)
+                {
+                    _terrainRendering.finalTessellation.Override(MathUtil.Clamp(_settings.TerrainFinalTessellation, 2, 5));
+                    _terrainRendering.targetPatchSize.Override(MathUtil.Clamp(_settings.TerrainTargetPatchSize, 12, 64));
+                }
+                else
+                {
+                    _terrainRendering.finalTessellation.overrideState = false;
+                    _terrainRendering.targetPatchSize.overrideState = false;
+                }
             }
 
             // Water Tessellation
@@ -758,12 +786,14 @@ namespace BetterFPS.Systems
             if (_ssao != null)
             {
                 _ssao.intensity.overrideState = false;
+                _ssao.quality.overrideState = false;
                 SetInternalBoolParam(_ssao, SsaoFullResField, false, false);
                 SetInternalIntParam(_ssao, SsaoStepCountField, 6, false);
             }
             if (_ssr != null)
             {
                 _ssr.enabled.overrideState = false;
+                _ssr.quality.overrideState = false;
                 SetInternalIntParam(_ssr, SsrRayMaxField, 32, false);
                 _ssr.enabledTransparent.overrideState = false;
             }
@@ -771,6 +801,7 @@ namespace BetterFPS.Systems
             if (_motionBlur != null)
             {
                 _motionBlur.intensity.overrideState = false;
+                _motionBlur.quality.overrideState = false;
                 SetInternalIntParam(_motionBlur, MotionBlurSampleCountField, 8, false);
             }
             if (_terrainRendering != null)
@@ -800,6 +831,11 @@ namespace BetterFPS.Systems
             }
 
             var graphics = SharedSettings.instance?.graphics;
+            if (graphics != null && _appliedGraphicsVSyncFalse && _hasCapturedOriginalQuality)
+            {
+                graphics.vSync = _origGraphicsVSync;
+                _appliedGraphicsVSyncFalse = false;
+            }
             var shadows = graphics?.GetQualitySetting<ShadowsQualitySettings>();
             if (shadows != null)
             {
@@ -856,7 +892,6 @@ namespace BetterFPS.Systems
             _appliedShadowResolution = -1;
             _appliedShadowsEnabled = true;
             _appliedWaterFlow = true;
-            _appliedVegetationEnabled = true;
             _appliedPostFxActive = false;
         }
 

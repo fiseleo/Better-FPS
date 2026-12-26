@@ -1,3 +1,11 @@
+- Release v1.0.1
+- Fix grass clipping through roads: keep vanilla terrain tessellation intact by default (new OverrideTerrainTessellation toggle) and never force-enable disabled VegetationRenderSystem prototype
+- Fix visual artifacts in HighQuality100Fps preset: restore ShaderQualityTier EngineDefault, keep 4-cascade shadow structure intact, preserve lodCrossFade, clamp Governor visual caps (PostFX min 0.65, ShadowCulling max 1.5x, ShadowBiasDelta max +1), and raise LOD floor to 0.55
+- Fix boot race where Smart Motion Vectors could briefly turn off before temporal flags refreshed
+- Fix HDRP VolumeComponentWithQuality override by setting quality to Custom (3) so SSAO, SSR, and MotionBlur custom settings actually take effect
+- Persist DisableVSync to SharedSettings.instance.graphics.vSync so benchmarks respect VSync Off
+- Default EnableLiveProfiler to false for zero background profiling overhead
+
 - Release v1.0.0
 - Initial public release of Better FPS for Cities: Skylines II 1.7
 - Add Live System and Frame Profiler via Harmony transpiler on Game.UpdateSystem.Update (Vanilla vs Mod attribution, phase totals, Avg/P95/Max/Spikes, Markdown + JSON export)

@@ -81,6 +81,7 @@ namespace BetterFPS.Infrastructure
             AddOpt(settings, nameof(BetterFpsSettings.DisableTransparentSsr), T, "option.disable_transparent_ssr");
             AddOpt(settings, nameof(BetterFpsSettings.DisableDepthOfField), T, "option.disable_dof");
             AddOpt(settings, nameof(BetterFpsSettings.DisableMotionBlur), T, "option.disable_motion_blur");
+            AddOpt(settings, nameof(BetterFpsSettings.OverrideTerrainTessellation), T, "option.override_terrain_tess");
             AddOpt(settings, nameof(BetterFpsSettings.TerrainFinalTessellation), T, "option.terrain_tess");
             AddOpt(settings, nameof(BetterFpsSettings.TerrainTargetPatchSize), T, "option.terrain_patch");
             AddOpt(settings, nameof(BetterFpsSettings.DisableWaterFlow), T, "option.disable_water_flow");

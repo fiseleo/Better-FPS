@@ -144,19 +144,50 @@ namespace BetterFPS.Tests
         {
             PresetProfile p = PresetCatalog.GetPreset(PerformancePreset.HighQuality100Fps);
             Assert.True(p.TargetFps >= 100);
+            Assert.Equal(ShaderQualityTier.EngineDefault, p.ShaderQualityTier);
+            Assert.False(p.ForceDisableLodCrossFade);
+            Assert.False(p.OverrideTerrainTessellation);
             Assert.False(p.DisableVolumetricClouds);
             Assert.False(p.DisableSsao);
             Assert.False(p.DisableSsr);
             Assert.False(p.DisableShadows);
-            Assert.True(p.VolumetricFogBudget > 0f);
-            Assert.True(p.LodScaleMultiplier >= 0.75f);
+            Assert.True(p.VolumetricFogBudget >= 0.18f);
+            Assert.True(p.LodScaleMultiplier >= 0.80f);
+            Assert.True(p.GovernorMinLod >= 0.50f);
             Assert.Equal(2048, p.ShadowResolutionOverride);
-            Assert.Equal(3, p.CascadeShadowSplitCount);
+            Assert.Equal(4, p.CascadeShadowSplitCount);
             Assert.Equal(UpscalerQualityChoice.Balanced, p.PreferredUpscalerQuality);
             Assert.True(p.EnableLateGameSimThrottler);
             Assert.Equal(3, CoprimeThrottlePolicy.NormalizeCoprimeStride(p.LateGameSimStride));
             Assert.True(p.EnableHalfRateAuxRender);
             Assert.True(p.DecoupleSimForHighFps);
+        }
+
+        [Fact]
+        public void Governor_ClampsVisualCapsToPreventArtifacts()
+        {
+            var gov = new AdaptiveFpsGovernorCore();
+            var gpuHeavy = new GovernorInput
+            {
+                Enabled = true, TargetFps = 120f,
+                CpuMainMs = 8f, CpuGameMs = 5f, CpuRenderMs = 3f, GpuMs = 30f,
+                MinLodScale = 0.55f, MinShadowDistanceScale = 0.55f
+            };
+            GovernorOutput o = default;
+            for (int i = 0; i < 180; i++) o = gov.Step(in gpuHeavy);
+            Assert.True(o.PostFxScale >= 0.65f);
+            Assert.True(o.LodScale >= 0.55f);
+
+            gov.Reset();
+            var renderHeavy = new GovernorInput
+            {
+                Enabled = true, TargetFps = 120f,
+                CpuMainMs = 28f, CpuGameMs = 14f, CpuRenderMs = 14f, GpuMs = 15f,
+                MinLodScale = 0.55f, MinShadowDistanceScale = 0.55f
+            };
+            for (int i = 0; i < 180; i++) o = gov.Step(in renderHeavy);
+            Assert.True(o.ShadowBiasDelta <= 1);
+            Assert.True(o.ShadowCullingBoost <= 1.501f);
         }
 
         [Fact]

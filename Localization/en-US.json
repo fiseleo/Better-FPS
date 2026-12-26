@@ -70,6 +70,8 @@
     { "key": "option.disable_ssao.desc", "value": "Completely turns off Screen-Space Ambient Occlusion for maximum GPU headroom." },
     { "key": "option.disable_ssr.label", "value": "Disable SSR" },
     { "key": "option.disable_ssr.desc", "value": "Completely turns off Screen-Space Reflections (opaque and transparent)." },
+    { "key": "option.override_terrain_tess.label", "value": "Override Terrain Tessellation" },
+    { "key": "option.override_terrain_tess.desc", "value": "Keep OFF to prevent terrain grass from clipping through sloped roads. Enable only for extreme FPS presets." },
     { "key": "option.terrain_tess.label", "value": "Terrain Final Tessellation" },
     { "key": "option.terrain_tess.desc", "value": "Controls terrain mesh tessellation level (2 = fastest, 4 = vanilla High)." },
     { "key": "option.terrain_patch.label", "value": "Terrain Target Patch Size" },

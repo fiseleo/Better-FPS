@@ -142,6 +142,9 @@ namespace BetterFPS
         public bool DisableMotionBlur { get; set; }
 
         [SettingsUISection(TabRendering, "PostFX")]
+        public bool OverrideTerrainTessellation { get; set; }
+
+        [SettingsUISection(TabRendering, "PostFX")]
         [SettingsUISlider(min = 2f, max = 5f, step = 1f, unit = "integer")]
         public int TerrainFinalTessellation { get; set; }
 
@@ -292,7 +295,7 @@ namespace BetterFPS
             CurrentLocale = "zh-HANT";
             EnableMod = true;
             ShowHudOverlay = true;
-            EnableLiveProfiler = true;
+            EnableLiveProfiler = false;
             ProfilerSpikeThresholdMs = 5.0f;
 
             int vramMb = 12288;
@@ -341,6 +344,7 @@ namespace BetterFPS
                 DisableTransparentSsr = p.DisableTransparentSsr;
                 DisableDepthOfField = p.DisableDepthOfField;
                 DisableMotionBlur = p.DisableMotionBlur;
+                OverrideTerrainTessellation = p.OverrideTerrainTessellation;
                 TerrainFinalTessellation = p.TerrainFinalTessellation;
                 TerrainTargetPatchSize = p.TerrainTargetPatchSize;
                 DisableWaterFlow = p.DisableWaterFlow;
