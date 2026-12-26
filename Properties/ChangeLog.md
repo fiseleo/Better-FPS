@@ -1,3 +1,9 @@
+- Release v1.0.3
+- Fix reflection target for Dependency property from ComponentSystemBase to SystemBase so all vanilla AVX2+FMA3 hooks install cleanly (8/8 instead of 1/5)
+- Add 3 new bit-exact native 256-bit AVX2 vanilla kernels: GroundWaterSystem (256x256 every 128 ticks with double-precision exact pollution division and dry-cell fast-skip), ZoneAmbienceSystem (160-byte swap), and WindTextureSystem (float2 copy)
+- Separate AVX2 Sim Kernels telemetry (patched count, calls, cells, avg us) from Frame Stats AVX2 telemetry in reports and the Pipeline dashboard tab
+- Add 4 pure-statistics vanilla systems to Tier 1 coprime throttling (CountCityStoredResourceSystem, CityProductionCapacityCalculationSystem, WealthStatisticsSystem, BrandPopularitySystem) and AvailabilityInfoToGridSystem to Tier 2 load-only throttling
+
 - Release v1.0.2
 - Add native 256-bit CPU AVX2 and FMA3 acceleration engine for 5 vanilla CS2 dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) plus AVX2 frame-stats reduction, with safe CPUID and XGETBV detection and zero external DLL dependencies
 - Guarantee strictly vanilla-only behavior: third-party mod systems are explicitly excluded from throttling and AVX2 interception

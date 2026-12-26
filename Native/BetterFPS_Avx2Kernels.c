@@ -752,3 +752,340 @@ __declspec(dllexport) int32_t bfps_frame_stats_avx2(
     *out_gpu_bound = gpu_bound;
     return count;
 }
+
+/*
+ * Kernel 7: ZoneAmbienceSystem.ZoneAmbienceUpdateJob.
+ * Layout: ZoneAmbienceCell = { float m_Accumulator[20], float m_Value[20] } (160 bytes).
+ * Bit-exact: m_Value = m_Accumulator; m_Accumulator = 0.
+ */
+__declspec(dllexport) int32_t bfps_zone_ambience_swap_avx2(float* cells, int32_t count)
+{
+    if (!cells || count <= 0)
+        return 0;
+
+    const __m256 v_zero256 = _mm256_setzero_ps();
+    const __m128 v_zero128 = _mm_setzero_ps();
+
+    for (int32_t i = 0; i < count; i++)
+    {
+        float* p = cells + (size_t)i * 40u;
+        __m256 a0 = _mm256_loadu_ps(p);
+        __m256 a1 = _mm256_loadu_ps(p + 8);
+        __m128 a2 = _mm_loadu_ps(p + 16);
+
+        _mm256_storeu_ps(p + 20, a0);
+        _mm256_storeu_ps(p + 28, a1);
+        _mm_storeu_ps(p + 36, a2);
+
+        _mm256_storeu_ps(p, v_zero256);
+        _mm256_storeu_ps(p + 8, v_zero256);
+        _mm_storeu_ps(p + 16, v_zero128);
+    }
+
+    return count;
+}
+
+/*
+ * Kernel 8: WindTextureSystem.WindTextureJob.
+ * Copies count float2 elements (count * 2 floats) using 4x unrolled 256-bit AVX2.
+ */
+__declspec(dllexport) int32_t bfps_copy_float2_avx2(const float* src, float* dst, int32_t count)
+{
+    if (!src || !dst || count <= 0)
+        return 0;
+
+    int32_t total_floats = count * 2;
+    int32_t i = 0;
+    for (; i + 32 <= total_floats; i += 32)
+    {
+        __m256 v0 = _mm256_loadu_ps(src + i);
+        __m256 v1 = _mm256_loadu_ps(src + i + 8);
+        __m256 v2 = _mm256_loadu_ps(src + i + 16);
+        __m256 v3 = _mm256_loadu_ps(src + i + 24);
+        _mm256_storeu_ps(dst + i, v0);
+        _mm256_storeu_ps(dst + i + 8, v1);
+        _mm256_storeu_ps(dst + i + 16, v2);
+        _mm256_storeu_ps(dst + i + 24, v3);
+    }
+    for (; i + 8 <= total_floats; i += 8)
+    {
+        _mm256_storeu_ps(dst + i, _mm256_loadu_ps(src + i));
+    }
+    for (; i < total_floats; i++)
+    {
+        dst[i] = src[i];
+    }
+
+    return count;
+}
+
+static inline __m128i div_pow2_trunc_epi32_128(__m128i x, int shift)
+{
+    __m128i sign = _mm_srai_epi32(x, 31);
+    __m128i bias = _mm_srli_epi32(sign, 32 - shift);
+    return _mm_srai_epi32(_mm_add_epi32(x, bias), shift);
+}
+
+static inline __m128i gw_poll_delta_4_avx2(__m128i a1, __m128i p1, __m128i a2, __m128i p2)
+{
+    __m128i zero = _mm_setzero_si128();
+    __m128i num2 = _mm_add_epi32(a1, a2);
+    __m128i pos_mask = _mm_cmpgt_epi32(num2, zero);
+
+    __m256d d_a1 = _mm256_cvtepi32_pd(a1);
+    __m256d d_num = _mm256_cvtepi32_pd(_mm_add_epi32(p1, p2));
+    __m256d d_den = _mm256_cvtepi32_pd(_mm_max_epi32(num2, _mm_set1_epi32(1)));
+    __m128i ratio = _mm256_cvttpd_epi32(_mm256_div_pd(_mm256_mul_pd(d_a1, d_num), d_den));
+    ratio = _mm_and_si128(ratio, pos_mask);
+
+    __m128i raw = div_pow2_trunc_epi32_128(_mm_sub_epi32(ratio, p1), 2);
+    __m128i lo = div_pow2_trunc_epi32_128(_mm_sub_epi32(p2, a2), 2);
+    __m128i hi = div_pow2_trunc_epi32_128(_mm_sub_epi32(a1, p1), 2);
+    return _mm_min_epi32(_mm_max_epi32(raw, lo), hi);
+}
+
+static inline void gw_handle_pollution_scalar(const int16_t* map, int32_t i1, int32_t i2, int32_t* tmp_xy)
+{
+    int32_t a1 = map[i1 * 3];
+    int32_t p1 = map[i1 * 3 + 1];
+    int32_t a2 = map[i2 * 3];
+    int32_t p2 = map[i2 * 3 + 1];
+    int32_t num2 = a1 + a2;
+    if (num2 == 0)
+        return;
+
+    int32_t num = p1 + p2;
+    int32_t target = (num2 > 0) ? ((a1 * num) / num2) : 0;
+    int32_t d = (target - p1) / 4;
+    int32_t lo = -(a2 - p2) / 4;
+    int32_t hi = (a1 - p1) / 4;
+    if (d < lo) d = lo;
+    if (d > hi) d = hi;
+
+    tmp_xy[i1 * 2 + 1] += d;
+    tmp_xy[i2 * 2 + 1] -= d;
+}
+
+static inline void gw_handle_flow_scalar(const int16_t* map, int32_t i1, int32_t i2, int32_t* tmp_xy)
+{
+    int32_t a1 = map[i1 * 3];
+    int32_t p1 = map[i1 * 3 + 1];
+    int32_t m1 = map[i1 * 3 + 2];
+    int32_t a2 = map[i2 * 3];
+    int32_t p2 = map[i2 * 3 + 1];
+    int32_t m2 = map[i2 * 3 + 2];
+
+    int32_t t1x = tmp_xy[i1 * 2];
+    int32_t t1y = tmp_xy[i1 * 2 + 1];
+    int32_t t2x = tmp_xy[i2 * 2];
+    int32_t t2y = tmp_xy[i2 * 2 + 1];
+
+    if ((a1 | a2 | m1 | m2 | p1 | p2 | t1x | t1y | t2x | t2y) == 0)
+        return;
+
+    float num = (a1 + t1x != 0) ? (1.0f * (float)(p1 + t1y) / (float)(a1 + t1x)) : 0.0f;
+    float num2 = (a2 + t2x != 0) ? (1.0f * (float)(p2 + t2y) / (float)(a2 + t2x)) : 0.0f;
+    int32_t num3 = a1 - m1;
+    int32_t num4 = (a2 - m2 - num3) / 4;
+    int32_t lo = -a1 / 4;
+    int32_t hi = a2 / 4;
+    if (num4 < lo) num4 = lo;
+    if (num4 > hi) num4 = hi;
+
+    int32_t num5 = 0;
+    if (num4 > 0)
+        num5 = (int32_t)((float)num4 * num2);
+    else if (num4 < 0)
+        num5 = (int32_t)((float)num4 * num);
+
+    tmp_xy[i1 * 2] = t1x + num4;
+    tmp_xy[i2 * 2] = t2x - num4;
+    tmp_xy[i1 * 2 + 1] = t1y + num5;
+    tmp_xy[i2 * 2 + 1] = t2y - num5;
+}
+
+static inline int gw_block_all_zero_8(const int16_t* map, const int32_t* tmp_xy, int32_t idx)
+{
+    /* 8 GroundWater cells = 24 int16 = 48 bytes; 8 tmp_xy = 16 int32 = 64 bytes. */
+    const int16_t* mp = map + (size_t)idx * 3u;
+    const int32_t* tp = tmp_xy + (size_t)idx * 2u;
+    __m256i m0 = _mm256_loadu_si256((const __m256i*)mp);
+    __m128i m1 = _mm_loadu_si128((const __m128i*)(mp + 16));
+    __m256i t0 = _mm256_loadu_si256((const __m256i*)tp);
+    __m256i t1 = _mm256_loadu_si256((const __m256i*)(tp + 8));
+    __m256i any256 = _mm256_or_si256(m0, _mm256_or_si256(t0, t1));
+    return _mm256_testz_si256(any256, any256) && _mm_testz_si128(m1, m1);
+}
+
+/*
+ * Kernel 9: GroundWaterSystem.GroundWaterTickJob (100% bit-exact with vanilla CS2 1.7).
+ * Layout: GroundWater = { int16_t m_Amount, int16_t m_Polluted, int16_t m_Max } (6 bytes).
+ * tmp_xy: caller-allocated size * size * 2 int32 scratch buffer.
+ */
+__declspec(dllexport) int32_t bfps_ground_water_step_avx2(
+    int16_t* map,
+    int32_t size,
+    float replenish,
+    int32_t purification,
+    int32_t* tmp_xy)
+{
+    if (!map || !tmp_xy || size < 16 || size > 1024 || (size & 15) != 0)
+        return 0;
+
+    const int32_t count = size * size;
+    const int32_t tmp_ints = count * 2;
+    const __m256i v_zero_i = _mm256_setzero_si256();
+    for (int32_t i = 0; i < tmp_ints; i += 8)
+    {
+        _mm256_storeu_si256((__m256i*)(tmp_xy + i), v_zero_i);
+    }
+
+    /* Pass 1A: Horizontal HandlePollution edges using 256-bit double-precision exact division */
+    for (int32_t y = 0; y < size; y++)
+    {
+        int32_t row = y * size;
+        int32_t x = 0;
+        for (; x + 4 <= size - 1; x += 4)
+        {
+            int32_t i0 = row + x;
+            int32_t a1_arr[4] = { map[i0 * 3], map[(i0 + 1) * 3], map[(i0 + 2) * 3], map[(i0 + 3) * 3] };
+            int32_t a2_arr[4] = { map[(i0 + 1) * 3], map[(i0 + 2) * 3], map[(i0 + 3) * 3], map[(i0 + 4) * 3] };
+            if ((a1_arr[0] | a1_arr[1] | a1_arr[2] | a1_arr[3] |
+                 a2_arr[0] | a2_arr[1] | a2_arr[2] | a2_arr[3]) == 0)
+                continue;
+
+            int32_t p1_arr[4] = { map[i0 * 3 + 1], map[(i0 + 1) * 3 + 1], map[(i0 + 2) * 3 + 1], map[(i0 + 3) * 3 + 1] };
+            int32_t p2_arr[4] = { map[(i0 + 1) * 3 + 1], map[(i0 + 2) * 3 + 1], map[(i0 + 3) * 3 + 1], map[(i0 + 4) * 3 + 1] };
+
+            __m128i d = gw_poll_delta_4_avx2(
+                _mm_loadu_si128((const __m128i*)a1_arr),
+                _mm_loadu_si128((const __m128i*)p1_arr),
+                _mm_loadu_si128((const __m128i*)a2_arr),
+                _mm_loadu_si128((const __m128i*)p2_arr));
+            int32_t d_arr[4];
+            _mm_storeu_si128((__m128i*)d_arr, d);
+
+            tmp_xy[i0 * 2 + 1] += d_arr[0];
+            tmp_xy[(i0 + 1) * 2 + 1] += d_arr[1] - d_arr[0];
+            tmp_xy[(i0 + 2) * 2 + 1] += d_arr[2] - d_arr[1];
+            tmp_xy[(i0 + 3) * 2 + 1] += d_arr[3] - d_arr[2];
+            tmp_xy[(i0 + 4) * 2 + 1] -= d_arr[3];
+        }
+        for (; x < size - 1; x++)
+        {
+            gw_handle_pollution_scalar(map, row + x, row + x + 1, tmp_xy);
+        }
+    }
+
+    /* Pass 1B: Vertical HandlePollution edges */
+    for (int32_t y = 0; y < size - 1; y++)
+    {
+        int32_t row = y * size;
+        int32_t row_dn = (y + 1) * size;
+        for (int32_t x = 0; x < size; x += 4)
+        {
+            int32_t i0 = row + x;
+            int32_t j0 = row_dn + x;
+            int32_t a1_arr[4] = { map[i0 * 3], map[(i0 + 1) * 3], map[(i0 + 2) * 3], map[(i0 + 3) * 3] };
+            int32_t a2_arr[4] = { map[j0 * 3], map[(j0 + 1) * 3], map[(j0 + 2) * 3], map[(j0 + 3) * 3] };
+            if ((a1_arr[0] | a1_arr[1] | a1_arr[2] | a1_arr[3] |
+                 a2_arr[0] | a2_arr[1] | a2_arr[2] | a2_arr[3]) == 0)
+                continue;
+
+            int32_t p1_arr[4] = { map[i0 * 3 + 1], map[(i0 + 1) * 3 + 1], map[(i0 + 2) * 3 + 1], map[(i0 + 3) * 3 + 1] };
+            int32_t p2_arr[4] = { map[j0 * 3 + 1], map[(j0 + 1) * 3 + 1], map[(j0 + 2) * 3 + 1], map[(j0 + 3) * 3 + 1] };
+
+            __m128i d = gw_poll_delta_4_avx2(
+                _mm_loadu_si128((const __m128i*)a1_arr),
+                _mm_loadu_si128((const __m128i*)p1_arr),
+                _mm_loadu_si128((const __m128i*)a2_arr),
+                _mm_loadu_si128((const __m128i*)p2_arr));
+            int32_t d_arr[4];
+            _mm_storeu_si128((__m128i*)d_arr, d);
+
+            tmp_xy[i0 * 2 + 1] += d_arr[0];
+            tmp_xy[j0 * 2 + 1] -= d_arr[0];
+            tmp_xy[(i0 + 1) * 2 + 1] += d_arr[1];
+            tmp_xy[(j0 + 1) * 2 + 1] -= d_arr[1];
+            tmp_xy[(i0 + 2) * 2 + 1] += d_arr[2];
+            tmp_xy[(j0 + 2) * 2 + 1] -= d_arr[2];
+            tmp_xy[(i0 + 3) * 2 + 1] += d_arr[3];
+            tmp_xy[(j0 + 3) * 2 + 1] -= d_arr[3];
+        }
+    }
+
+    /* Pass 2: HandleFlow in exact vanilla row-major order with 256-bit AVX2 dry-region skip */
+    for (int32_t y = 0; y < size; y++)
+    {
+        int32_t row = y * size;
+        int32_t x = 0;
+        if (y < size - 1)
+        {
+            for (; x + 8 < size; x += 8)
+            {
+                int32_t i0 = row + x;
+                if (gw_block_all_zero_8(map, tmp_xy, i0) &&
+                    gw_block_all_zero_8(map, tmp_xy, i0 + 1) &&
+                    gw_block_all_zero_8(map, tmp_xy, i0 + size))
+                {
+                    continue;
+                }
+                for (int32_t k = 0; k < 8; k++)
+                {
+                    int32_t idx = i0 + k;
+                    gw_handle_flow_scalar(map, idx, idx + 1, tmp_xy);
+                    gw_handle_flow_scalar(map, idx, idx + size, tmp_xy);
+                }
+            }
+        }
+        for (; x < size; x++)
+        {
+            int32_t idx = row + x;
+            if (x < size - 1)
+                gw_handle_flow_scalar(map, idx, idx + 1, tmp_xy);
+            if (y < size - 1)
+                gw_handle_flow_scalar(map, idx, idx + size, tmp_xy);
+        }
+    }
+
+    /* Pass 3: Vectorized 8-wide replenish, purify, and clamp */
+    const __m256 v_replenish = _mm256_set1_ps(replenish);
+    const __m256i v_purify = _mm256_set1_epi32(purification);
+
+    for (int32_t i = 0; i < count; i += 8)
+    {
+        int32_t a_arr[8], p_arr[8], m_arr[8], tx_arr[8], ty_arr[8];
+        for (int32_t k = 0; k < 8; k++)
+        {
+            int32_t idx = i + k;
+            a_arr[k] = map[idx * 3];
+            p_arr[k] = map[idx * 3 + 1];
+            m_arr[k] = map[idx * 3 + 2];
+            tx_arr[k] = tmp_xy[idx * 2];
+            ty_arr[k] = tmp_xy[idx * 2 + 1];
+        }
+
+        __m256i v_a = _mm256_loadu_si256((const __m256i*)a_arr);
+        __m256i v_p = _mm256_loadu_si256((const __m256i*)p_arr);
+        __m256i v_m = _mm256_loadu_si256((const __m256i*)m_arr);
+        __m256i v_tx = _mm256_loadu_si256((const __m256i*)tx_arr);
+        __m256i v_ty = _mm256_loadu_si256((const __m256i*)ty_arr);
+
+        __m256i v_add = _mm256_cvttps_epi32(_mm256_ceil_ps(_mm256_mul_ps(v_replenish, _mm256_cvtepi32_ps(v_m))));
+        __m256i v_new_a = _mm256_min_epi32(_mm256_add_epi32(_mm256_add_epi32(v_a, v_tx), v_add), v_m);
+        __m256i v_new_p = _mm256_sub_epi32(_mm256_add_epi32(v_p, v_ty), v_purify);
+        v_new_p = _mm256_min_epi32(_mm256_max_epi32(v_new_p, v_zero_i), v_new_a);
+
+        _mm256_storeu_si256((__m256i*)a_arr, v_new_a);
+        _mm256_storeu_si256((__m256i*)p_arr, v_new_p);
+
+        for (int32_t k = 0; k < 8; k++)
+        {
+            int32_t idx = i + k;
+            map[idx * 3] = (int16_t)a_arr[k];
+            map[idx * 3 + 1] = (int16_t)p_arr[k];
+        }
+    }
+
+    return count;
+}

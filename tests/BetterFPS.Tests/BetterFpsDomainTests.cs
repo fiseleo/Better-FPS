@@ -831,6 +831,171 @@ namespace BetterFPS.Tests
             Assert.True(Math.Abs(sums[4] - refDelta) < 1e-2);
         }
 
+        [Fact]
+        public unsafe void NativeAvx2_ZoneAmbienceSwap_IsBitExactWithVanilla()
+        {
+            const int count = 4096;
+            const int floatsPerCell = 40; // 20 acc + 20 value
+            var rng = new Random(404);
+            var cells = new float[count * floatsPerCell];
+            var origAcc = new float[count * 20];
+            for (int i = 0; i < count; i++)
+            {
+                for (int k = 0; k < 20; k++)
+                {
+                    float a = (float)(rng.NextDouble() * 500.0 - 100.0);
+                    origAcc[i * 20 + k] = a;
+                    cells[i * floatsPerCell + k] = a;
+                    cells[i * floatsPerCell + 20 + k] = -777f;
+                }
+            }
+
+            int processed;
+            fixed (float* pCells = cells)
+            {
+                processed = NativeAvx2TestHost.ZoneAmbienceSwap(pCells, count);
+            }
+
+            Assert.Equal(count, processed);
+            for (int i = 0; i < count; i++)
+            {
+                for (int k = 0; k < 20; k++)
+                {
+                    Assert.Equal(0f, cells[i * floatsPerCell + k]);
+                    Assert.Equal(origAcc[i * 20 + k], cells[i * floatsPerCell + 20 + k]);
+                }
+            }
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_CopyFloat2_IsBitExactWithVanilla()
+        {
+            const int count = 4099; // exercises 4x unrolled 32-float, 8-float, and scalar tail
+            var rng = new Random(808);
+            var src = new float[count * 2];
+            var dst = new float[count * 2];
+            for (int i = 0; i < src.Length; i++)
+            {
+                src[i] = (float)(rng.NextDouble() * 1000.0 - 500.0);
+                dst[i] = float.NaN;
+            }
+
+            int processed;
+            fixed (float* pSrc = src)
+            fixed (float* pDst = dst)
+            {
+                processed = NativeAvx2TestHost.CopyFloat2(pSrc, pDst, count);
+            }
+
+            Assert.Equal(count, processed);
+            for (int i = 0; i < src.Length; i++)
+            {
+                Assert.Equal(src[i], dst[i]);
+            }
+        }
+
+        [Fact]
+        public unsafe void NativeAvx2_GroundWaterStep_IsBitExactWithVanilla()
+        {
+            const int size = 256;
+            const int count = size * size;
+            const float replenish = 0.004f;
+            const int purification = 2;
+            var rng = new Random(2027);
+
+            var nativeMap = new short[count * 3];
+            var refMap = new short[count * 3];
+            var tmpNative = new int[count * 2];
+            var tmpRef = new int[count * 2];
+
+            // Build realistic dry + wet aquifer clusters (including borders and heavily polluted cells)
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int idx = y * size + x;
+                    bool wet = ((x >= 10 && x <= 70 && y >= 15 && y <= 85) ||
+                                (x >= 180 && x <= 255 && y >= 190 && y <= 255) ||
+                                (x == 0 && y == 0) || (x == 255 && y == 255) || (x == 128 && y == 128));
+                    short maxV = wet ? (short)rng.Next(2000, 10001) : (short)0;
+                    short amt = wet ? (short)rng.Next(0, maxV + 1) : (short)0;
+                    short pol = (wet && amt > 0 && rng.Next(3) == 0) ? (short)rng.Next(0, amt + 1) : (short)0;
+
+                    nativeMap[idx * 3] = amt;
+                    nativeMap[idx * 3 + 1] = pol;
+                    nativeMap[idx * 3 + 2] = maxV;
+                    refMap[idx * 3] = amt;
+                    refMap[idx * 3 + 1] = pol;
+                    refMap[idx * 3 + 2] = maxV;
+                }
+            }
+
+            // Exact vanilla GroundWaterTickJob reference
+            static void RefPoll(short[] m, int i1, int i2, int[] t)
+            {
+                int a1 = m[i1 * 3], p1 = m[i1 * 3 + 1];
+                int a2 = m[i2 * 3], p2 = m[i2 * 3 + 1];
+                int num = p1 + p2;
+                int num2 = a1 + a2;
+                int target = num2 > 0 ? (a1 * num / num2) : 0;
+                int d = MathUtil.Clamp((target - p1) / 4, -(a2 - p2) / 4, (a1 - p1) / 4);
+                t[i1 * 2 + 1] += d;
+                t[i2 * 2 + 1] -= d;
+            }
+            static void RefFlow(short[] m, int i1, int i2, int[] t)
+            {
+                int a1 = m[i1 * 3], p1 = m[i1 * 3 + 1], m1 = m[i1 * 3 + 2];
+                int a2 = m[i2 * 3], p2 = m[i2 * 3 + 1], m2 = m[i2 * 3 + 2];
+                int t1x = t[i1 * 2], t1y = t[i1 * 2 + 1];
+                int t2x = t[i2 * 2], t2y = t[i2 * 2 + 1];
+                float num = (a1 + t1x != 0) ? (1f * (float)(p1 + t1y) / (float)(a1 + t1x)) : 0f;
+                float num2 = (a2 + t2x != 0) ? (1f * (float)(p2 + t2y) / (float)(a2 + t2x)) : 0f;
+                int num3 = a1 - m1;
+                int num4 = MathUtil.Clamp((a2 - m2 - num3) / 4, -a1 / 4, a2 / 4);
+                t[i1 * 2] += num4;
+                t[i2 * 2] -= num4;
+                int num5 = 0;
+                if (num4 > 0) num5 = (int)((float)num4 * num2);
+                else if (num4 < 0) num5 = (int)((float)num4 * num);
+                t[i1 * 2 + 1] += num5;
+                t[i2 * 2 + 1] -= num5;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                int x = i % size, y = i / size;
+                if (x < size - 1) RefPoll(refMap, i, i + 1, tmpRef);
+                if (y < size - 1) RefPoll(refMap, i, i + size, tmpRef);
+            }
+            for (int i = 0; i < count; i++)
+            {
+                int x = i % size, y = i / size;
+                if (x < size - 1) RefFlow(refMap, i, i + 1, tmpRef);
+                if (y < size - 1) RefFlow(refMap, i, i + size, tmpRef);
+            }
+            for (int i = 0; i < count; i++)
+            {
+                short a = refMap[i * 3], p = refMap[i * 3 + 1], m = refMap[i * 3 + 2];
+                short newA = (short)Math.Min(a + tmpRef[i * 2] + (int)MathF.Ceiling(replenish * (float)m), (int)m);
+                short newP = (short)MathUtil.Clamp(p + tmpRef[i * 2 + 1] - purification, 0, newA);
+                refMap[i * 3] = newA;
+                refMap[i * 3 + 1] = newP;
+            }
+
+            int processed;
+            fixed (short* pMap = nativeMap)
+            fixed (int* pTmp = tmpNative)
+            {
+                processed = NativeAvx2TestHost.GroundWaterStep(pMap, size, replenish, purification, pTmp);
+            }
+
+            Assert.Equal(count, processed);
+            for (int i = 0; i < count * 3; i++)
+            {
+                Assert.Equal(refMap[i], nativeMap[i]);
+            }
+        }
+
         private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
         private static unsafe class NativeAvx2TestHost
@@ -862,6 +1027,15 @@ namespace BetterFPS.Tests
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
             public delegate int FrameDel(float* m, float* g, float* r, float* gpu, float* d, int count, float* sums, int* gb);
 
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int ZoneAmbDel(float* cells, int count);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int CopyFloat2Del(float* src, float* dst, int count);
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            public delegate int GroundWaterDel(short* map, int size, float replenish, int purification, int* tmpXy);
+
             private static readonly IntPtr Module;
             public static readonly GetCapsDel GetCpuCaps;
             public static readonly NoiseDel NoisePollutionStep;
@@ -870,6 +1044,9 @@ namespace BetterFPS.Tests
             public static readonly WindDel WindPressureSlice;
             public static readonly TrafficDel TrafficAmbienceSwap;
             public static readonly FrameDel FrameStatsReduce;
+            public static readonly ZoneAmbDel ZoneAmbienceSwap;
+            public static readonly CopyFloat2Del CopyFloat2;
+            public static readonly GroundWaterDel GroundWaterStep;
 
             static NativeAvx2TestHost()
             {
@@ -886,6 +1063,9 @@ namespace BetterFPS.Tests
                 WindPressureSlice = Bind<WindDel>("bfps_wind_pressure_slice_avx2");
                 TrafficAmbienceSwap = Bind<TrafficDel>("bfps_traffic_ambience_swap_avx2");
                 FrameStatsReduce = Bind<FrameDel>("bfps_frame_stats_avx2");
+                ZoneAmbienceSwap = Bind<ZoneAmbDel>("bfps_zone_ambience_swap_avx2");
+                CopyFloat2 = Bind<CopyFloat2Del>("bfps_copy_float2_avx2");
+                GroundWaterStep = Bind<GroundWaterDel>("bfps_ground_water_step_avx2");
             }
 
             private static T Bind<T>(string name) where T : class

@@ -231,8 +231,15 @@ namespace BetterFPS.Presentation
             long avxCalls = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2KernelCallsCount);
             long avxTicks = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2TotalKernelTicks);
             double avxUs = avxCalls > 0 ? NativeAvx2Bridge.TicksToMicroseconds(avxTicks) / avxCalls : 0.0;
+            long avxStatCalls = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2FrameStatsCallsCount);
+            long avxStatTicks = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2FrameStatsTotalTicks);
+            double avxStatUs = avxStatCalls > 0 ? NativeAvx2Bridge.TicksToMicroseconds(avxStatTicks) / avxStatCalls : 0.0;
+            AppendInt("avx2Patched", BetterFpsRuntimeState.Avx2PatchedSystemsCount, true);
+            AppendInt("avx2Total", BetterFpsRuntimeState.Avx2TotalSystemsCount, true);
             AppendInt("avx2Calls", (int)Math.Min(int.MaxValue, avxCalls), true);
             AppendNum("avx2Us", avxUs, true);
+            AppendInt("avx2StatCalls", (int)Math.Min(int.MaxValue, avxStatCalls), true);
+            AppendNum("avx2StatUs", avxStatUs, true);
             AppendNum("gcSlice", BetterFpsRuntimeState.IncrementalGcSliceMs, true);
             AppendBool("memPulse", BetterFpsRuntimeState.MemoryUnloadPulsing, true);
             AppendInt("memPulses", BetterFpsRuntimeState.MemoryUnloadPulseCount, true);

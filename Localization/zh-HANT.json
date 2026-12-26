@@ -93,7 +93,7 @@
     { "key": "option.half_rate_aux_render.label", "value": "輔助渲染與音效半頻更新 (50Hz)" },
     { "key": "option.half_rate_aux_render.desc", "value": "讓音效裁剪、資訊圖顏色、風場貼圖與圖示位置改為隔幀更新（在 100+ FPS 下肉眼無感）。" },
     { "key": "option.enable_avx2.label", "value": "CPU AVX2 + FMA3 模擬加速（僅限原版）" },
-    { "key": "option.enable_avx2.desc", "value": "使用原生 256-bit AVX2 + FMA3 指令集加速 5 個原版網格模擬系統（空氣/噪音/土壤污染、風壓、交通氛圍）與幀時間統計。絕不觸碰第三方模組。" },
+    { "key": "option.enable_avx2.desc", "value": "使用原生 256-bit AVX2 + FMA3 指令集加速 8 個原版網格系統（空氣/噪音/土壤污染、風壓、交通氛圍、地下水、分區氛圍、風場貼圖）與幀時間統計。絕不觸碰第三方模組。" },
     { "key": "option.decouple_sim.label", "value": "模擬解耦節流 (100+ FPS)" },
     { "key": "option.decouple_sim.desc", "value": "CPU 超出幀預算時將模擬 Tick 分攤到多幀，讓渲染可衝上 100+ FPS。" },
     { "key": "option.sim_pacer_max.label", "value": "模擬節流最大間隔" },

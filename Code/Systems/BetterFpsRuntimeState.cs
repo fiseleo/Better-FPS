@@ -69,9 +69,13 @@ namespace BetterFPS.Systems
         public static volatile bool Avx2Available;
         public static string Avx2StatusText = "Uninitialized";
         public static string CpuIsaText = "Unknown";
+        public static int Avx2PatchedSystemsCount;
+        public static int Avx2TotalSystemsCount = 8;
         public static long Avx2KernelCallsCount;
         public static long Avx2CellsProcessedCount;
         public static long Avx2TotalKernelTicks;
+        public static long Avx2FrameStatsCallsCount;
+        public static long Avx2FrameStatsTotalTicks;
 
         // Pipeline status for UI
         public static volatile bool LodCrossFadeDisabled;

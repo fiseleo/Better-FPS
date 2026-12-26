@@ -6,8 +6,8 @@
 
 A performance diagnostics and root-cause optimization mod for **Cities: Skylines II 1.7**.
 
-### Key Features (v1.0.2)
-- **Native 256-bit CPU AVX2 and FMA3 Sim Engine (Vanilla Only)**: Safely probes CPUID and XGETBV, then accelerates 5 vanilla dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) asynchronously on Unity Job worker threads plus AVX2 frame-stats reduction. Never modifies third-party mods.
+### Key Features (v1.0.3)
+- **Native 256-bit CPU AVX2 and FMA3 Sim Engine (Vanilla Only, 8 Systems)**: Safely probes CPUID and XGETBV, then accelerates 8 vanilla dense-grid systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, TrafficAmbience, GroundWater, ZoneAmbience, and WindTexture) asynchronously on Unity Job worker threads plus AVX2 frame-stats reduction. Never modifies third-party mods.
 - **Real-Time System and Frame Profiler**: Low-overhead Harmony transpiler on `Game.UpdateSystem.Update` separating **Vanilla ECS Systems** vs **Third-Party Mod Systems** and **Load / One-Shot Phases** (`Deserialize`, `PrefabReferences`, `PrefabUpdate`), with clean generic type formatting, real Windows OS/Process RAM, Avg/P95/Max/Spikes, and Markdown + JSON report export (`Logs/BetterFPS_Report_*.md`).
 - **High-Quality 100+ FPS Late-Game Mode**: Default `HighQuality100Fps` preset preserves volumetric clouds, atmospheric fog, SSAO, SSR, and crisp 2048px shadows while accelerating late-game mega-cities.
 - **Coprime Background Simulation Scaler**: Throttles non-movement background systems (pets, wildlife, statistics counters, wind, snow, tree growth; plus pollution and happiness under CPU load) using strides coprime to 16 (`1/3`, `1/5`) so zero ECS buckets starve. Never touches vehicle/pedestrian movement or pathfinding.
@@ -29,10 +29,16 @@ A performance diagnostics and root-cause optimization mod for **Cities: Skylines
   <Thumbnail Value="Properties/Thumbnail.png" />
   <Tag Value="Code Mod" />
   <ForumLink Value="" />
-  <ModVersion Value="1.0.2" />
+  <ModVersion Value="1.0.3" />
   <GameVersion Value="1.7.*" />
   <RequiredDLC Value="" />
-  <ChangeLog>- Release v1.0.2
+  <ChangeLog>- Release v1.0.3
+- Fix reflection target for Dependency property from ComponentSystemBase to SystemBase so all vanilla AVX2+FMA3 hooks install cleanly (8/8 instead of 1/5)
+- Add 3 new bit-exact native 256-bit AVX2 vanilla kernels: GroundWaterSystem (256x256 every 128 ticks with double-precision exact pollution division and dry-cell fast-skip), ZoneAmbienceSystem (160-byte swap), and WindTextureSystem (float2 copy)
+- Separate AVX2 Sim Kernels telemetry (patched count, calls, cells, avg us) from Frame Stats AVX2 telemetry in reports and the Pipeline dashboard tab
+- Add 4 pure-statistics vanilla systems to Tier 1 coprime throttling (CountCityStoredResourceSystem, CityProductionCapacityCalculationSystem, WealthStatisticsSystem, BrandPopularitySystem) and AvailabilityInfoToGridSystem to Tier 2 load-only throttling
+
+- Release v1.0.2
 - Add native 256-bit CPU AVX2 and FMA3 acceleration engine for 5 vanilla CS2 dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) plus AVX2 frame-stats reduction, with safe CPUID and XGETBV detection and zero external DLL dependencies
 - Guarantee strictly vanilla-only behavior: third-party mod systems are explicitly excluded from throttling and AVX2 interception
 - Fix profiler report bug 1: separate one-shot load phases (Deserialize, PrefabReferences, PrefabUpdate, LoadSimulation, ApplyPrefabs) into their own section and auto-reset runtime stats once after save load completes

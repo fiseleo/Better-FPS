@@ -67,6 +67,15 @@ namespace BetterFPS.Infrastructure
             float* outSums,
             int* outGpuBound);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ZoneAmbienceSwapDelegate(float* cells, int count);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int CopyFloat2Delegate(float* src, float* dst, int count);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int GroundWaterStepDelegate(short* map, int size, float replenish, int purification, int* tmpXy);
+
         private static readonly object InitLock = new object();
         private static IntPtr _moduleHandle;
         private static bool _initialized;
@@ -77,6 +86,9 @@ namespace BetterFPS.Infrastructure
         private static WindPressureSliceDelegate _windPressureSlice;
         private static TrafficAmbienceSwapDelegate _trafficSwap;
         private static FrameStatsReduceDelegate _frameStatsReduce;
+        private static ZoneAmbienceSwapDelegate _zoneAmbienceSwap;
+        private static CopyFloat2Delegate _copyFloat2;
+        private static GroundWaterStepDelegate _groundWaterStep;
 
         public static uint CpuCapsMask { get; private set; }
         public static bool HasAvx => (CpuCapsMask & 1u) != 0u;
@@ -192,9 +204,13 @@ namespace BetterFPS.Infrastructure
                     _windPressureSlice = GetExport<WindPressureSliceDelegate>("bfps_wind_pressure_slice_avx2");
                     _trafficSwap = GetExport<TrafficAmbienceSwapDelegate>("bfps_traffic_ambience_swap_avx2");
                     _frameStatsReduce = GetExport<FrameStatsReduceDelegate>("bfps_frame_stats_avx2");
+                    _zoneAmbienceSwap = GetExport<ZoneAmbienceSwapDelegate>("bfps_zone_ambience_swap_avx2");
+                    _copyFloat2 = GetExport<CopyFloat2Delegate>("bfps_copy_float2_avx2");
+                    _groundWaterStep = GetExport<GroundWaterStepDelegate>("bfps_ground_water_step_avx2");
 
                     if (_noiseStep == null || _groundFade == null || _airStep == null ||
-                        _windPressureSlice == null || _trafficSwap == null || _frameStatsReduce == null)
+                        _windPressureSlice == null || _trafficSwap == null || _frameStatsReduce == null ||
+                        _zoneAmbienceSwap == null || _copyFloat2 == null || _groundWaterStep == null)
                     {
                         StatusLabel = "Missing AVX2 kernel export(s)";
                         ModDiagnostics.Warn("NativeAvx2Bridge missing one or more kernel exports.");
@@ -313,6 +329,45 @@ namespace BetterFPS.Infrastructure
             return processed;
         }
 
+        public static int RunZoneAmbienceSwap(float* cells, int count)
+        {
+            var fn = _zoneAmbienceSwap;
+            if (!IsAvailable || fn == null || cells == null)
+                return 0;
+
+            long t0 = Stopwatch.GetTimestamp();
+            int processed = fn(cells, count);
+            long dt = Stopwatch.GetTimestamp() - t0;
+            RecordCall(processed, dt);
+            return processed;
+        }
+
+        public static int RunCopyFloat2(float* src, float* dst, int count)
+        {
+            var fn = _copyFloat2;
+            if (!IsAvailable || fn == null || src == null || dst == null)
+                return 0;
+
+            long t0 = Stopwatch.GetTimestamp();
+            int processed = fn(src, dst, count);
+            long dt = Stopwatch.GetTimestamp() - t0;
+            RecordCall(processed, dt);
+            return processed;
+        }
+
+        public static int RunGroundWaterStep(short* map, int size, float replenish, int purification, int* tmpXy)
+        {
+            var fn = _groundWaterStep;
+            if (!IsAvailable || fn == null || map == null || tmpXy == null)
+                return 0;
+
+            long t0 = Stopwatch.GetTimestamp();
+            int processed = fn(map, size, replenish, purification, tmpXy);
+            long dt = Stopwatch.GetTimestamp() - t0;
+            RecordCall(processed, dt);
+            return processed;
+        }
+
         public static bool TryReduceFrameStats(
             float[] cpuMain,
             float[] cpuGame,
@@ -340,16 +395,23 @@ namespace BetterFPS.Infrastructure
 
             float* sums = stackalloc float[5];
             int gb = 0;
+            long t0 = Stopwatch.GetTimestamp();
+            int res;
             fixed (float* pMain = cpuMain)
             fixed (float* pGame = cpuGame)
             fixed (float* pRender = cpuRender)
             fixed (float* pGpu = gpu)
             fixed (float* pDelta = delta)
             {
-                int res = fn(pMain, pGame, pRender, pGpu, pDelta, count, sums, &gb);
-                if (res != count)
-                    return false;
+                res = fn(pMain, pGame, pRender, pGpu, pDelta, count, sums, &gb);
             }
+            long dt = Stopwatch.GetTimestamp() - t0;
+            if (res != count)
+                return false;
+
+            Interlocked.Increment(ref BetterFpsRuntimeState.Avx2FrameStatsCallsCount);
+            if (dt > 0)
+                Interlocked.Add(ref BetterFpsRuntimeState.Avx2FrameStatsTotalTicks, dt);
 
             sumMain = sums[0];
             sumGame = sums[1];

@@ -2,8 +2,8 @@
 
 A performance diagnostics and root-cause optimization mod for **Cities: Skylines II 1.7**.
 
-### Key Features (v1.0.2)
-- **Native 256-bit CPU AVX2 and FMA3 Sim Engine (Vanilla Only)**: Safely probes CPUID and XGETBV, then accelerates 5 vanilla dense-grid simulation systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, and TrafficAmbience) asynchronously on Unity Job worker threads plus AVX2 frame-stats reduction. Never modifies third-party mods.
+### Key Features (v1.0.3)
+- **Native 256-bit CPU AVX2 and FMA3 Sim Engine (Vanilla Only, 8 Systems)**: Safely probes CPUID and XGETBV, then accelerates 8 vanilla dense-grid systems (NoisePollution, GroundPollution, AirPollution, WindSimulation pressure pass, TrafficAmbience, GroundWater, ZoneAmbience, and WindTexture) asynchronously on Unity Job worker threads plus AVX2 frame-stats reduction. Never modifies third-party mods.
 - **Real-Time System and Frame Profiler**: Low-overhead Harmony transpiler on `Game.UpdateSystem.Update` separating **Vanilla ECS Systems** vs **Third-Party Mod Systems** and **Load / One-Shot Phases** (`Deserialize`, `PrefabReferences`, `PrefabUpdate`), with clean generic type formatting, real Windows OS/Process RAM, Avg/P95/Max/Spikes, and Markdown + JSON report export (`Logs/BetterFPS_Report_*.md`).
 - **High-Quality 100+ FPS Late-Game Mode**: Default `HighQuality100Fps` preset preserves volumetric clouds, atmospheric fog, SSAO, SSR, and crisp 2048px shadows while accelerating late-game mega-cities.
 - **Coprime Background Simulation Scaler**: Throttles non-movement background systems (pets, wildlife, statistics counters, wind, snow, tree growth; plus pollution and happiness under CPU load) using strides coprime to 16 (`1/3`, `1/5`) so zero ECS buckets starve. Never touches vehicle/pedestrian movement or pathfinding.

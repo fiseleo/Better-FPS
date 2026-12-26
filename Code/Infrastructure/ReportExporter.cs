@@ -31,9 +31,13 @@ namespace BetterFPS.Infrastructure
             string cpuIsa,
             bool avx2Active,
             string avx2Status,
+            int avx2Patched,
+            int avx2Total,
             long avx2Calls,
             long avx2Cells,
-            double avx2AvgUs)
+            double avx2AvgUs,
+            long avx2StatCalls,
+            double avx2StatAvgUs)
         {
             if (string.IsNullOrWhiteSpace(logsDir))
                 throw new ArgumentException("logsDir must not be empty.", nameof(logsDir));
@@ -48,14 +52,16 @@ namespace BetterFPS.Infrastructure
                 meshUsedMb, meshBudgetMb, ramUsedMb, ramTotalMb, processRamMb, unityAllocMb,
                 motionVectorsEnabled, shadowResolution, shadowCascades,
                 shadowDistanceScale, shadowBias, waterInterval,
-                activePreset, shaderTier, cpuIsa, avx2Active, avx2Status, avx2Calls, avx2Cells, avx2AvgUs), Encoding.UTF8);
+                activePreset, shaderTier, cpuIsa, avx2Active, avx2Status,
+                avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs), Encoding.UTF8);
 
             File.WriteAllText(jsonPath, BuildJson(
                 frameStats, governor, profiler,
                 meshUsedMb, meshBudgetMb, ramUsedMb, ramTotalMb, processRamMb, unityAllocMb,
                 motionVectorsEnabled, shadowResolution, shadowCascades,
                 shadowDistanceScale, shadowBias, waterInterval,
-                activePreset, shaderTier, cpuIsa, avx2Active, avx2Status, avx2Calls, avx2Cells, avx2AvgUs), Encoding.UTF8);
+                activePreset, shaderTier, cpuIsa, avx2Active, avx2Status,
+                avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs), Encoding.UTF8);
 
             ModDiagnostics.Info("Exported profiler report: " + mdPath);
             return mdPath;
@@ -82,9 +88,13 @@ namespace BetterFPS.Infrastructure
             string cpuIsa,
             bool avx2Active,
             string avx2Status,
+            int avx2Patched,
+            int avx2Total,
             long avx2Calls,
             long avx2Cells,
-            double avx2AvgUs)
+            double avx2AvgUs,
+            long avx2StatCalls,
+            double avx2StatAvgUs)
         {
             var sb = new StringBuilder(4096);
             sb.AppendLine("# Better FPS Diagnostic Report");
@@ -114,8 +124,9 @@ namespace BetterFPS.Infrastructure
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Governor LOD Scale: `{0:F2}` | Shadow Dist Scale: `{1:F2}` | PostFX Scale: `{2:F2}` | Shadow Bias Delta: `+{3}`", governor.LodScale, governor.ShadowDistanceScale, governor.PostFxScale, governor.ShadowBiasDelta));
             sb.AppendLine();
             sb.AppendLine("## CPU AVX2 / FMA3 Engine");
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Detected ISA: `{0}` | Status: `{1}` | Enabled: `{2}`", cpuIsa ?? "Unknown", avx2Status ?? "Unknown", avx2Active));
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Kernel Calls: `{0}` | Total Cells Processed: `{1}` | Avg Kernel Time: `{2:F2} us`", avx2Calls, avx2Cells, avx2AvgUs));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Detected ISA: `{0}` | Status: `{1}` | Enabled: `{2}` | Patched Vanilla Systems: `{3}/{4}`", cpuIsa ?? "Unknown", avx2Status ?? "Unknown", avx2Active, avx2Patched, avx2Total));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Sim Kernels: `{0}` calls | `{1}` cells processed | Avg Kernel Time: `{2:F2} us`", avx2Calls, avx2Cells, avx2AvgUs));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Frame Stats AVX2: `{0}` calls | Avg Time: `{1:F2} us`", avx2StatCalls, avx2StatAvgUs));
             sb.AppendLine();
 
             if (profiler != null)
@@ -199,9 +210,13 @@ namespace BetterFPS.Infrastructure
             string cpuIsa,
             bool avx2Active,
             string avx2Status,
+            int avx2Patched,
+            int avx2Total,
             long avx2Calls,
             long avx2Cells,
-            double avx2AvgUs)
+            double avx2AvgUs,
+            long avx2StatCalls,
+            double avx2StatAvgUs)
         {
             var sb = new StringBuilder(4096);
             sb.Append('{');
@@ -232,9 +247,13 @@ namespace BetterFPS.Infrastructure
             sb.Append("\"cpuIsa\":\"").Append(EscapeJson(cpuIsa)).Append("\",");
             sb.Append("\"avx2Active\":").Append(avx2Active ? "true" : "false").Append(',');
             sb.Append("\"avx2Status\":\"").Append(EscapeJson(avx2Status)).Append("\",");
+            sb.Append("\"avx2Patched\":").Append(avx2Patched).Append(',');
+            sb.Append("\"avx2Total\":").Append(avx2Total).Append(',');
             sb.Append("\"avx2Calls\":").Append(avx2Calls).Append(',');
             sb.Append("\"avx2Cells\":").Append(avx2Cells).Append(',');
             sb.Append("\"avx2AvgUs\":").Append(Fmt(avx2AvgUs)).Append(',');
+            sb.Append("\"avx2StatCalls\":").Append(avx2StatCalls).Append(',');
+            sb.Append("\"avx2StatAvgUs\":").Append(Fmt(avx2StatAvgUs)).Append(',');
             sb.Append("\"topMods\":");
             AppendJsonEntries(sb, profiler != null ? profiler.TopMods : null);
             sb.Append(",\"topVanilla\":");

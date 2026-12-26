@@ -73,6 +73,10 @@ namespace BetterFPS.Patches
             "Game.Simulation.CountWorkplacesSystem",
             "Game.Simulation.CountStudyPositionsSystem",
             "Game.Simulation.CountResidentialPropertySystem",
+            "Game.Simulation.CountCityStoredResourceSystem",
+            "Game.Simulation.CityProductionCapacityCalculationSystem",
+            "Game.Simulation.WealthStatisticsSystem",
+            "Game.Simulation.BrandPopularitySystem",
             "Game.Simulation.TreeGrowthSystem",
             "Game.Simulation.WindSimulationSystem",
             "Game.Simulation.SnowSystem"
@@ -83,7 +87,8 @@ namespace BetterFPS.Patches
             "Game.Simulation.NoisePollutionSystem",
             "Game.Simulation.AirPollutionSystem",
             "Game.Simulation.GroundPollutionSystem",
-            "Game.Simulation.CitizenHappinessSystem"
+            "Game.Simulation.CitizenHappinessSystem",
+            "Game.Simulation.AvailabilityInfoToGridSystem"
         };
 
         public static readonly SystemProfilerAggregator Aggregator = new SystemProfilerAggregator();

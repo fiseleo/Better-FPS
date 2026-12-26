@@ -490,8 +490,13 @@ function BetterFpsDashboard() {
           null,
           React.createElement(StatusRow, { label: L("Harmony Patches", "Harmony \u4fee\u6b63\u639b\u920e"), value: d.patchOk ? "ACTIVE" : "INACTIVE", color: d.patchOk ? "#4ade80" : "#f87171" }),
           React.createElement(StatusRow, {
-            label: L("CPU AVX2+FMA3", "CPU AVX2+FMA3 \u52a0\u901f"),
-            value: d.avx2On ? `ON (${d.avx2Calls || 0} | ${num(d.avx2Us, 1)}us)` : `OFF (${d.cpuIsa || "N/A"})`,
+            label: L("CPU AVX2+FMA3 (Sim)", "CPU AVX2+FMA3 (\u6a21\u64ec)"),
+            value: d.avx2On ? `ON (${d.avx2Patched || 0}/${d.avx2Total || 8} | ${d.avx2Calls || 0} | ${num(d.avx2Us, 1)}us)` : `OFF (${d.cpuIsa || "N/A"})`,
+            color: d.avx2On && (d.avx2Patched || 0) > 0 ? "#4ade80" : "#94a3b8"
+          }),
+          React.createElement(StatusRow, {
+            label: L("CPU AVX2+FMA3 (Stats)", "CPU AVX2+FMA3 (\u7d71\u8a08)"),
+            value: d.avx2On ? `ON (${d.avx2StatCalls || 0} | ${num(d.avx2StatUs, 1)}us)` : `OFF`,
             color: d.avx2On ? "#4ade80" : "#94a3b8"
           }),
           React.createElement(StatusRow, { label: L("Shader Quality Tier", "Shader \u54c1\u8cea\u968e\u5c64"), value: d.shaderTier || "Default" }),

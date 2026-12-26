@@ -64,6 +64,8 @@ namespace BetterFPS.Systems
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2KernelCallsCount, 0);
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2CellsProcessedCount, 0);
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2TotalKernelTicks, 0);
+            System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2FrameStatsCallsCount, 0);
+            System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2FrameStatsTotalTicks, 0);
             BetterFpsRuntimeState.LastActionMessage = "Stats reset";
         }
 
@@ -97,6 +99,9 @@ namespace BetterFPS.Systems
                 long avxCells = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2CellsProcessedCount);
                 long avxTicks = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2TotalKernelTicks);
                 double avxAvgUs = avxCalls > 0 ? NativeAvx2Bridge.TicksToMicroseconds(avxTicks) / avxCalls : 0.0;
+                long avxStatCalls = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2FrameStatsCallsCount);
+                long avxStatTicks = System.Threading.Interlocked.Read(ref BetterFpsRuntimeState.Avx2FrameStatsTotalTicks);
+                double avxStatAvgUs = avxStatCalls > 0 ? NativeAvx2Bridge.TicksToMicroseconds(avxStatTicks) / avxStatCalls : 0.0;
 
                 string path = ReportExporter.ExportReport(
                     logsDir,
@@ -120,9 +125,13 @@ namespace BetterFPS.Systems
                     BetterFpsRuntimeState.CpuIsaText,
                     BetterFpsRuntimeState.Avx2Available && BetterFpsRuntimeState.EnableAvx2SimKernels,
                     BetterFpsRuntimeState.Avx2StatusText,
+                    BetterFpsRuntimeState.Avx2PatchedSystemsCount,
+                    BetterFpsRuntimeState.Avx2TotalSystemsCount,
                     avxCalls,
                     avxCells,
-                    avxAvgUs);
+                    avxAvgUs,
+                    avxStatCalls,
+                    avxStatAvgUs);
 
                 BetterFpsRuntimeState.LastExportedReportPath = path;
                 BetterFpsRuntimeState.LastActionMessage = "Exported: " + Path.GetFileName(path);
