@@ -220,6 +220,9 @@ namespace BetterFPS
 
         // ===== MEMORY & SIMULATION =====
         [SettingsUISection(TabMemorySim, "Memory")]
+        public MemoryOptimizationMode MemoryMode { get; set; }
+
+        [SettingsUISection(TabMemorySim, "Memory")]
         public bool EnableVramMeshGuard { get; set; }
 
         [SettingsUISection(TabMemorySim, "Memory")]
@@ -235,6 +238,9 @@ namespace BetterFPS
         [SettingsUISection(TabMemorySim, "Memory")]
         [SettingsUISlider(min = 0.5f, max = 4.0f, step = 0.25f, unit = "floatSingleFraction")]
         public float IncrementalGcTimeSliceMs { get; set; }
+
+        [SettingsUISection(TabMemorySim, "Memory")]
+        public bool EnableAdaptiveIncrementalGc { get; set; }
 
         [SettingsUISection(TabMemorySim, "Simulation")]
         public bool EnableLateGameSimThrottler { get; set; }
@@ -275,6 +281,11 @@ namespace BetterFPS
 
         // ===== PROFILER =====
         [SettingsUISection(TabProfiler, "Profiler")]
+        [SettingsUISetter(typeof(BetterFpsSettings), nameof(OnProfilerModeSet))]
+        public ProfilerMode ActiveProfilerMode { get; set; }
+
+        [SettingsUISection(TabProfiler, "Profiler")]
+        [SettingsUISetter(typeof(BetterFpsSettings), nameof(OnEnableLiveProfilerSet))]
         public bool EnableLiveProfiler { get; set; }
 
         [SettingsUISection(TabProfiler, "Profiler")]
@@ -305,6 +316,7 @@ namespace BetterFPS
             CurrentLocale = "zh-HANT";
             EnableMod = true;
             ShowHudOverlay = true;
+            ActiveProfilerMode = ProfilerMode.Standard;
             EnableLiveProfiler = false;
             ProfilerSpikeThresholdMs = 5.0f;
 
@@ -392,6 +404,8 @@ namespace BetterFPS
                 StrictMeshMemoryBudget = p.StrictMeshMemoryBudget;
                 EnableIncrementalGcTuning = p.EnableIncrementalGcTuning;
                 IncrementalGcTimeSliceMs = p.IncrementalGcTimeSliceMs;
+                MemoryMode = p.MemoryMode;
+                EnableAdaptiveIncrementalGc = p.EnableAdaptiveIncrementalGc;
             }
             finally
             {
@@ -409,6 +423,21 @@ namespace BetterFPS
         {
             if (_applyingPreset) return;
             ApplyPreset(value);
+        }
+
+        public void OnProfilerModeSet(ProfilerMode value)
+        {
+            ActiveProfilerMode = value;
+            EnableLiveProfiler = value == ProfilerMode.Full;
+        }
+
+        public void OnEnableLiveProfilerSet(bool value)
+        {
+            EnableLiveProfiler = value;
+            if (value)
+                ActiveProfilerMode = ProfilerMode.Full;
+            else if (ActiveProfilerMode == ProfilerMode.Full)
+                ActiveProfilerMode = ProfilerMode.Standard;
         }
 
         public DropdownItem<string>[] GetLanguageOptions()

@@ -23,18 +23,28 @@ namespace BetterFPS.Patches
 
         private static readonly SimulationPacerCore SimPacer = new SimulationPacerCore();
 
-        private static readonly FieldInfo SimSelectedSpeedField =
-            AccessTools.Field(typeof(SimulationSystem), "m_SelectedSpeed");
-        private static readonly FieldInfo SimLastSpeedField =
-            AccessTools.Field(typeof(SimulationSystem), "m_LastSpeed");
-        private static readonly FieldInfo SimTimerField =
-            AccessTools.Field(typeof(SimulationSystem), "m_Timer");
-        private static readonly FieldInfo SimIsLoadingField =
-            AccessTools.Field(typeof(SimulationSystem), "m_IsLoading");
-        private static readonly PropertyInfo SimSmoothSpeedProp =
-            AccessTools.Property(typeof(SimulationSystem), "smoothSpeed");
-        private static readonly FieldInfo SimSmoothSpeedBackingField =
-            AccessTools.Field(typeof(SimulationSystem), "<smoothSpeed>k__BackingField");
+        private static readonly AccessTools.FieldRef<SimulationSystem, float> SimSelectedSpeedRef =
+            SafeFieldRef<SimulationSystem, float>("m_SelectedSpeed");
+        private static readonly AccessTools.FieldRef<SimulationSystem, float> SimLastSpeedRef =
+            SafeFieldRef<SimulationSystem, float>("m_LastSpeed");
+        private static readonly AccessTools.FieldRef<SimulationSystem, float> SimTimerRef =
+            SafeFieldRef<SimulationSystem, float>("m_Timer");
+        private static readonly AccessTools.FieldRef<SimulationSystem, bool> SimIsLoadingRef =
+            SafeFieldRef<SimulationSystem, bool>("m_IsLoading");
+        private static readonly AccessTools.FieldRef<SimulationSystem, float> SimSmoothSpeedRef =
+            SafeFieldRef<SimulationSystem, float>("<smoothSpeed>k__BackingField");
+
+        private static AccessTools.FieldRef<T, TField> SafeFieldRef<T, TField>(string fieldName) where T : class
+        {
+            try
+            {
+                return AccessTools.FieldRefAccess<T, TField>(fieldName);
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         private struct SimPaceState
         {
@@ -70,15 +80,17 @@ namespace BetterFPS.Patches
                     new[] { typeof(SystemUpdatePhase), typeof(uint), typeof(int) });
 
                 var transpiler = new HarmonyMethod(typeof(EngineRootCausePatches), nameof(TranspileUpdateSystem));
+                var phasePrefix = new HarmonyMethod(typeof(EngineRootCausePatches), nameof(PrefixUpdateSystemPhase));
+                var phasePostfix = new HarmonyMethod(typeof(EngineRootCausePatches), nameof(PostfixUpdateSystemPhase));
                 if (u1 != null)
                 {
-                    _harmony.Patch(u1, transpiler: transpiler);
+                    _harmony.Patch(u1, prefix: phasePrefix, postfix: phasePostfix, transpiler: transpiler);
                     transpiledCount++;
                     ModDiagnostics.Info("Patched UpdateSystem.Update(SystemUpdatePhase)");
                 }
                 if (u2 != null)
                 {
-                    _harmony.Patch(u2, transpiler: transpiler);
+                    _harmony.Patch(u2, prefix: phasePrefix, postfix: phasePostfix, transpiler: transpiler);
                     transpiledCount++;
                     ModDiagnostics.Info("Patched UpdateSystem.Update(SystemUpdatePhase, uint, int)");
                 }
@@ -137,14 +149,14 @@ namespace BetterFPS.Patches
                     ModDiagnostics.Warn("Could not find WaterSystem.OnSimulateGPU");
                 }
 
-                // 6) SimulationSystem.OnUpdate Prefix/Postfix (decoupled sim pacing for 100+ FPS)
+                // 6) SimulationSystem.OnUpdate Prefix/Postfix (decoupled sim pacing for 100+ FPS, zero-boxing FieldRef)
                 MethodInfo simUpdate = AccessTools.Method(typeof(SimulationSystem), "OnUpdate", Type.EmptyTypes);
-                if (simUpdate != null && SimSelectedSpeedField != null && SimTimerField != null)
+                if (simUpdate != null && SimSelectedSpeedRef != null && SimTimerRef != null)
                 {
                     _harmony.Patch(simUpdate,
                         prefix: new HarmonyMethod(typeof(EngineRootCausePatches), nameof(PrefixSimulationOnUpdate)),
                         postfix: new HarmonyMethod(typeof(EngineRootCausePatches), nameof(PostfixSimulationOnUpdate)));
-                    ModDiagnostics.Info("Patched SimulationSystem.OnUpdate for frame-budgeted pacing");
+                    ModDiagnostics.Info("Patched SimulationSystem.OnUpdate for zero-boxing frame-budgeted pacing");
                 }
                 else
                 {
@@ -172,6 +184,7 @@ namespace BetterFPS.Patches
                     _harmony.UnpatchAll(HarmonyId);
                     _harmony = null;
                 }
+                Avx2VanillaSimPatches.DisposePersistentBuffers();
                 BetterFpsRuntimeState.PatchesInstalled = false;
                 BetterFpsRuntimeState.UpdateSystemTranspiledCount = 0;
                 SimPacer.Reset();
@@ -181,6 +194,16 @@ namespace BetterFPS.Patches
             {
                 ModDiagnostics.Error("Failed removing BetterFPS Harmony patches", ex);
             }
+        }
+
+        private static void PrefixUpdateSystemPhase(SystemUpdatePhase phase)
+        {
+            SystemProfilerService.BeginPhase(phase);
+        }
+
+        private static void PostfixUpdateSystemPhase(SystemUpdatePhase phase)
+        {
+            SystemProfilerService.EndPhase(phase);
         }
 
         private static IEnumerable<CodeInstruction> TranspileUpdateSystem(IEnumerable<CodeInstruction> instructions, MethodBase original)
@@ -324,10 +347,11 @@ namespace BetterFPS.Patches
             if (__instance == null || (GameManager.instance != null && GameManager.instance.isGameLoading))
                 return;
 
-            if (SimIsLoadingField != null && (bool)SimIsLoadingField.GetValue(__instance))
+            if (SimIsLoadingRef != null && SimIsLoadingRef(__instance))
                 return;
 
-            float origSpeed = (float)SimSelectedSpeedField.GetValue(__instance);
+            ref float selectedSpeedRef = ref SimSelectedSpeedRef(__instance);
+            float origSpeed = selectedSpeedRef;
             if (origSpeed <= 0.0001f)
             {
                 BetterFpsRuntimeState.SimPacerCurrentInterval = 1;
@@ -348,9 +372,10 @@ namespace BetterFPS.Patches
             if (!decision.SkipThisFrame && !decision.CapToSingleTick)
                 return;
 
-            float origTimer = (float)SimTimerField.GetValue(__instance);
-            float origLast = SimLastSpeedField != null ? (float)SimLastSpeedField.GetValue(__instance) : origSpeed;
-            float origSmooth = SimSmoothSpeedProp != null ? (float)SimSmoothSpeedProp.GetValue(__instance) : origSpeed;
+            ref float timerRef = ref SimTimerRef(__instance);
+            float origTimer = timerRef;
+            float origLast = SimLastSpeedRef != null ? SimLastSpeedRef(__instance) : origSpeed;
+            float origSmooth = SimSmoothSpeedRef != null ? SimSmoothSpeedRef(__instance) : origSpeed;
 
             __state.Modified = true;
             __state.Skipped = decision.SkipThisFrame;
@@ -363,17 +388,16 @@ namespace BetterFPS.Patches
             {
                 // Transiently zero timer & keep speed > 1E-5 so num==0 (skips GameSimulation ticks)
                 // without freezing RenderingSystem interpolation once restored in Postfix.
-                SimTimerField.SetValue(__instance, 0f);
-                SimSelectedSpeedField.SetValue(__instance, 0.00002f);
+                timerRef = 0f;
+                selectedSpeedRef = 0.00002f;
                 BetterFpsRuntimeState.SimTicksSkippedCount++;
             }
             else if (decision.CapToSingleTick)
             {
-                float cappedTimer = Math.Min(origTimer, 1f / 60f);
-                SimTimerField.SetValue(__instance, cappedTimer);
+                timerRef = Math.Min(origTimer, 1f / 60f);
                 if (origSpeed > 1.0f)
                 {
-                    SimSelectedSpeedField.SetValue(__instance, 1.0f);
+                    selectedSpeedRef = 1.0f;
                 }
             }
         }
@@ -383,19 +407,19 @@ namespace BetterFPS.Patches
             if (!__state.Modified || __instance == null)
                 return;
 
-            SimSelectedSpeedField.SetValue(__instance, __state.OrigSelectedSpeed);
-            if (SimLastSpeedField != null)
-                SimLastSpeedField.SetValue(__instance, __state.OrigLastSpeed);
+            SimSelectedSpeedRef(__instance) = __state.OrigSelectedSpeed;
+            if (SimLastSpeedRef != null)
+                SimLastSpeedRef(__instance) = __state.OrigLastSpeed;
 
-            if (SimSmoothSpeedBackingField != null)
-                SimSmoothSpeedBackingField.SetValue(__instance, __state.OrigSmoothSpeed);
+            if (SimSmoothSpeedRef != null)
+                SimSmoothSpeedRef(__instance) = __state.OrigSmoothSpeed;
 
             if (__state.Skipped)
             {
                 // Preserve accumulated timer gently (capped at 1/60s so next active tick won't burst)
                 float nextTimer = __state.OrigTimer + (UnityEngine.Time.deltaTime * __state.OrigSelectedSpeed);
                 if (nextTimer > 1f / 60f) nextTimer = 1f / 60f;
-                SimTimerField.SetValue(__instance, nextTimer);
+                SimTimerRef(__instance) = nextTimer;
             }
         }
     }

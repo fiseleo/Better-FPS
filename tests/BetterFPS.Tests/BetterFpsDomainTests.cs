@@ -164,6 +164,9 @@ namespace BetterFPS.Tests
             Assert.True(p.EnableVanillaUiThrottling);
             Assert.Equal(2, p.JobWorkerReserveThreads);
             Assert.True(p.DecoupleSimForHighFps);
+            // Codex P0-1: preserve native CS2 boot.config 3 ms incremental GC slice
+            Assert.False(p.EnableIncrementalGcTuning);
+            Assert.Equal(3.0f, p.IncrementalGcTimeSliceMs);
         }
 
         [Fact]
@@ -1174,6 +1177,265 @@ namespace BetterFPS.Tests
                 Assert.NotEqual(IntPtr.Zero, p);
                 return (T)(object)Marshal.GetDelegateForFunctionPointer(p, typeof(T));
             }
+        }
+
+        [Fact]
+        public void WeightedStaggerPlanner_SpreadsHeavySystemsAndAvoidsBucketZero()
+        {
+            var weights = new[] { 1.0, 4.0, 1.0, 3.0, 2.5, 1.0 };
+            int[] offsets = WeightedStaggerPlanner.RebalanceOffsets(weights, 3, avoidBucket: 0);
+
+            Assert.Equal(weights.Length, offsets.Length);
+            // Heaviest (4.0, index 1) and 2nd heaviest (3.0, index 3) must be placed in distinct non-zero buckets
+            Assert.NotEqual(0, offsets[1]);
+            Assert.NotEqual(0, offsets[3]);
+            Assert.NotEqual(offsets[1], offsets[3]);
+
+            // 40 uniform systems with stride 3 distribute 13/13/14
+            var loads = new double[3];
+            var counts = new int[3];
+            for (int i = 0; i < 40; i++)
+            {
+                counts[WeightedStaggerPlanner.AssignBucket(loads, 1.0, avoidBucket: 0)]++;
+            }
+            Assert.InRange(counts[0], 13, 14);
+            Assert.InRange(counts[1], 13, 14);
+            Assert.InRange(counts[2], 13, 14);
+            Assert.Equal(40, counts[0] + counts[1] + counts[2]);
+
+            Assert.False(WeightedStaggerPlanner.ShouldSkip(2, 1, 3)); // (2+1)%3 == 0
+            Assert.True(WeightedStaggerPlanner.ShouldSkip(2, 0, 3));
+        }
+
+        [Fact]
+        public void GcCollectionTracker_HandlesBoehmNonGenerationalAndGenerational()
+        {
+            // Non-generational Boehm runtime mirrors gen0 into gen1 and gen2
+            var boehm = new GcCollectionTracker();
+            boehm.SampleValues(2, 10, 10, 10);
+            Assert.True(boehm.IsNonGenerational);
+            GcCollectionDelta d1 = boehm.SampleValues(2, 11, 11, 11);
+            Assert.True(d1.AnyOccurred);
+            Assert.True(d1.IsNonGenerational);
+            Assert.Equal(1, d1.EffectiveEvents); // NOT 3!
+
+            // True generational collector
+            var gen = new GcCollectionTracker();
+            gen.SampleValues(2, 10, 3, 1);
+            Assert.False(gen.IsNonGenerational);
+            GcCollectionDelta d2 = gen.SampleValues(2, 12, 4, 1);
+            Assert.True(d2.AnyOccurred);
+            Assert.False(d2.IsNonGenerational);
+            Assert.Equal(3, d2.EffectiveEvents);
+        }
+
+        [Fact]
+        public void DualSpikeTrackerCore_TracksAbsoluteRelativeAndGcCorrelation()
+        {
+            var tracker = new DualSpikeTrackerCore();
+            var noGc = new GcCollectionDelta { AnyOccurred = false };
+            var withGc = new GcCollectionDelta { AnyOccurred = true, IsNonGenerational = true, Gen0Delta = 1, Gen1Delta = 1, Gen2Delta = 1, EffectiveEvents = 1 };
+
+            // Normal frame -> ignored
+            Assert.False(tracker.Observe(1, 0.1, 10.0f, 8f, 6f, 2f, 7f, 10.0f, in noGc, "MainLoop", 8, "", "", false, 0));
+            // Relative-only spike: 30ms with 10ms median (>= max(28, 22), < 33.3)
+            Assert.True(tracker.Observe(2, 0.2, 30.0f, 28f, 24f, 4f, 12f, 10.0f, in noGc, "GameSimulation", 22, "WindSimulationSystem", "Game", false, 1.9));
+            // Abs+Rel spike with GC
+            Assert.True(tracker.Observe(3, 0.3, 45.0f, 45f, 38f, 7f, 18f, 10.0f, in withGc, "MainLoop", 40, "UIUpdateSystem", "Game", false, 10.0));
+
+            Assert.Equal(2, tracker.TotalSpikes);
+            Assert.Equal(1, tracker.AbsoluteSpikes);
+            Assert.Equal(2, tracker.RelativeSpikes);
+            Assert.Equal(1, tracker.GcCorrelatedSpikes);
+
+            List<FrameSpikeRecord> top = tracker.BuildTopSpikes(5);
+            Assert.Equal(2, top.Count);
+            Assert.Equal(45.0f, top[0].FrameMs);
+            Assert.True(top[0].GcOccurred);
+            Assert.Equal("UIUpdateSystem", top[0].TopSystemName);
+        }
+
+        [Fact]
+        public void AdaptiveIncrementalGcCore_RespectsHeadroomAndAutoDisablesOnP99Regression()
+        {
+            var gc = new AdaptiveIncrementalGcCore();
+            Assert.Equal(0f, gc.EvaluateBudgetMs(10f, 9.5f, false, false));      // <1ms headroom
+            Assert.Equal(0.15f, gc.EvaluateBudgetMs(10f, 8.5f, false, false));   // 1..2ms
+            Assert.Equal(0.30f, gc.EvaluateBudgetMs(10f, 7.5f, false, false));   // 2..3ms
+            Assert.Equal(0.50f, gc.EvaluateBudgetMs(10f, 6.0f, false, false));   // 3..5ms
+            Assert.Equal(0.75f, gc.EvaluateBudgetMs(10f, 4.0f, false, false));   // >=5ms
+            Assert.Equal(2.0f, gc.EvaluateBudgetMs(10f, 15.0f, true, true));     // paused + high RAM
+
+            // Watchdog captures 15ms baseline, trips after 3 consecutive >15% & >+3ms windows
+            Assert.False(gc.EvaluateP99Watchdog(15.0f, 0.0, true));
+            Assert.False(gc.EvaluateP99Watchdog(22.0f, 5.1, true));
+            Assert.False(gc.EvaluateP99Watchdog(22.0f, 10.2, true));
+            Assert.True(gc.EvaluateP99Watchdog(22.0f, 15.3, true));
+            Assert.True(gc.AutoDisabled);
+            Assert.Equal(0f, gc.EvaluateBudgetMs(10f, 2.0f, true, true));
+        }
+
+        [Fact]
+        public void RamPressurePolicy_NeverIncreasesVtCacheAndEnforcesTierLimits()
+        {
+            // CRITICAL: out-of-range / garbage VT values (like observed 1,869,377,347 MB) must be ignored
+            Assert.Equal(0, RamPressurePolicy.ComputeTargetVtCpuCacheMb(1869377347, MemoryOptimizationMode.Balanced, 0.90));
+            Assert.Equal(0, RamPressurePolicy.ComputeTargetVtCpuCacheMb(8192, MemoryOptimizationMode.LowMemory, 0.90));
+            Assert.Equal(0, RamPressurePolicy.ComputeTargetVtCpuCacheMb(8, MemoryOptimizationMode.Balanced, 0.90));
+            Assert.Equal(0, RamPressurePolicy.ComputeTargetVtCpuCacheMb(0, MemoryOptimizationMode.Balanced, 0.90));
+            Assert.Equal(0, RamPressurePolicy.ComputeTargetVtCpuCacheMb(-1, MemoryOptimizationMode.Balanced, 0.90));
+
+            // CRITICAL: 64 MB original VT cache must NEVER be inflated
+            Assert.Equal(64, RamPressurePolicy.ComputeTargetVtCpuCacheMb(64, MemoryOptimizationMode.Performance, 0.50));
+            Assert.Equal(64, RamPressurePolicy.ComputeTargetVtCpuCacheMb(64, MemoryOptimizationMode.Balanced, 0.90));
+            Assert.Equal(64, RamPressurePolicy.ComputeTargetVtCpuCacheMb(64, MemoryOptimizationMode.LowMemory, 0.92));
+
+            // Larger VT cache shrinks cleanly under pressure
+            Assert.Equal(512, RamPressurePolicy.ComputeTargetVtCpuCacheMb(512, MemoryOptimizationMode.Performance, 0.95));
+            Assert.Equal(256, RamPressurePolicy.ComputeTargetVtCpuCacheMb(512, MemoryOptimizationMode.Balanced, 0.90));
+            Assert.Equal(64, RamPressurePolicy.ComputeTargetVtCpuCacheMb(512, MemoryOptimizationMode.LowMemory, 0.90));
+
+            // Balanced keeps persistent upload buffer & skips mip discard below 90%
+            RamTuningDecision bal = RamPressurePolicy.Evaluate(
+                MemoryOptimizationMode.Balanced, 20000, 24476, 64, 4, true, 64, true, 60.0, 200.0, 0.0);
+            Assert.True(bal.AsyncUploadPersistentBuffer);
+            Assert.False(bal.DiscardUnusedMips);
+            Assert.Equal(2, bal.AsyncUploadTimeSlice);
+            Assert.False(bal.ClearUiImageCache); // 81.7% < 88%
+
+            // UI cache cleanup must NOT fire during post-load streaming (<30s), even when paused & RAM >= 88%
+            Assert.False(RamPressurePolicy.ShouldClearUiImageCache(MemoryOptimizationMode.Balanced, 0.89, true, 2.0, 200.0, 0.0));
+            // UI cache cleanup allowed when paused, >=30s after load, RAM >= 88%, and cooldown >= 180s
+            Assert.True(RamPressurePolicy.ShouldClearUiImageCache(MemoryOptimizationMode.Balanced, 0.89, true, 35.0, 200.0, 0.0));
+            Assert.False(RamPressurePolicy.ShouldClearUiImageCache(MemoryOptimizationMode.Balanced, 0.89, true, 35.0, 200.0, 100.0));
+            Assert.False(RamPressurePolicy.ShouldClearUiImageCache(MemoryOptimizationMode.Balanced, 0.89, false, 60.0, 200.0, 0.0));
+
+            // LowMemory disables persistent buffer and enables mip discard
+            RamTuningDecision low = RamPressurePolicy.Evaluate(
+                MemoryOptimizationMode.LowMemory, 20000, 24476, 64, 4, true, 64, true, 60.0, 200.0, 0.0);
+            Assert.False(low.AsyncUploadPersistentBuffer);
+            Assert.True(low.DiscardUnusedMips);
+            Assert.Equal(32, low.AsyncUploadBufferSize);
+
+            // Codex P0-4: Balanced must NEVER enable DiscardUnusedMips even at 95% OS RAM
+            RamTuningDecision balHigh = RamPressurePolicy.Evaluate(
+                MemoryOptimizationMode.Balanced, 23300, 24476, 128, 4, true, 64, true, 60.0, 200.0, 0.0);
+            Assert.False(balHigh.DiscardUnusedMips);
+        }
+
+        [Fact]
+        public void WeightedStaggerPlanner_RebalancesInPlaceForDynamicIntervals()
+        {
+            var weights = new[] { 1.0, 4.0, 2.0, 3.0, 1.5, 1.0 };
+            var offsets = new int[weights.Length];
+            var order = new int[weights.Length];
+            var loads = new double[8];
+
+            // Stride 3 -> valid [0..2], heaviest 2 placed in distinct non-zero buckets
+            WeightedStaggerPlanner.RebalanceOffsetsInPlace(weights, weights.Length, 3, 0, offsets, order, loads);
+            for (int i = 0; i < weights.Length; i++) Assert.InRange(offsets[i], 0, 2);
+            Assert.NotEqual(0, offsets[1]);
+            Assert.NotEqual(0, offsets[3]);
+            Assert.NotEqual(offsets[1], offsets[3]);
+
+            // Dynamic switch to stride 2 -> valid [0..1] with no bucket-0 exclusion starving half
+            WeightedStaggerPlanner.RebalanceOffsetsInPlace(weights, weights.Length, 2, -1, offsets, order, loads);
+            int c0 = 0, c1 = 0;
+            for (int i = 0; i < weights.Length; i++)
+            {
+                Assert.InRange(offsets[i], 0, 1);
+                if (offsets[i] == 0) c0++; else c1++;
+            }
+            Assert.True(c0 > 0 && c1 > 0);
+            // Offset normalization inside ShouldSkip prevents stride drift
+            Assert.False(WeightedStaggerPlanner.ShouldSkip(0, 4, 2)); // (0 + 4%2) % 2 == 0
+        }
+
+        [Fact]
+        public void AdaptiveIncrementalGcCore_ResetsWindowExecutionFlagAutomatically()
+        {
+            var gc = new AdaptiveIncrementalGcCore();
+            Assert.False(gc.EvaluateP99Watchdog(15.0f, 0.0));
+            gc.RecordExecution(0.5f);
+            Assert.Equal(1, gc.CallsInCurrentWindow);
+
+            // First 5s window sees the call and counts 1 regression
+            Assert.False(gc.EvaluateP99Watchdog(25.0f, 5.1));
+            Assert.Equal(0, gc.CallsInCurrentWindow);
+
+            // Next 3 windows have NO GC executions -> must NOT trip watchdog!
+            Assert.False(gc.EvaluateP99Watchdog(25.0f, 10.2));
+            Assert.False(gc.EvaluateP99Watchdog(25.0f, 15.3));
+            Assert.False(gc.EvaluateP99Watchdog(25.0f, 20.4));
+            Assert.False(gc.AutoDisabled);
+        }
+
+        [Fact]
+        public void ManagedAllocationTracker_ComputesPositiveRateAndGcFrameStats()
+        {
+            var t = new ManagedAllocationTracker();
+            t.SampleHeap(100L * 1024 * 1024, 1.0);
+            t.SampleHeap(110L * 1024 * 1024, 2.0); // +10 MB/s
+            Assert.Equal(110.0, t.PeakHeapMb, 2);
+            Assert.Equal(10.0, t.AllocRateMbPerSec, 2);
+            Assert.Equal(10.0, t.TotalPositiveAllocMb, 2);
+
+            // GC sweep drops heap -> rate stays positive (decayed), peak preserved
+            t.SampleHeap(80L * 1024 * 1024, 3.0);
+            Assert.Equal(110.0, t.PeakHeapMb, 2);
+            Assert.True(t.AllocRateMbPerSec > 0.0);
+            Assert.Equal(10.0, t.TotalPositiveAllocMb, 2);
+
+            t.RecordGcFrame(1, 48.5);
+            t.RecordGcFrame(1, 69.2);
+            Assert.Equal(2, t.GcEventCount);
+            Assert.Equal(117.7, t.GcFrameTotalMs, 2);
+            Assert.Equal(69.2, t.GcFrameMaxMs, 2);
+        }
+
+        [Fact]
+        public void SystemProfilerAggregator_RecordsIndexedPhasesLockFreeAndResets()
+        {
+            var agg = new SystemProfilerAggregator();
+            agg.RecordPhaseById(5, "MainLoop", 12.5);
+            agg.RecordPhaseById(5, "MainLoop", 17.5);
+            agg.RecordPhaseById(7, "GameSimulation", 4.0);
+
+            ProfilerSnapshot snap = agg.BuildSnapshot(10, 10);
+            Assert.Equal(2, snap.PhaseTotals.Count);
+            Assert.Equal("MainLoop", snap.PhaseTotals[0].PhaseName);
+            Assert.Equal(15.0, snap.PhaseTotals[0].TotalAvgMs, 3);
+            Assert.Equal("GameSimulation", snap.PhaseTotals[1].PhaseName);
+
+            agg.Reset();
+            ProfilerSnapshot afterReset = agg.BuildSnapshot(10, 10);
+            Assert.Empty(afterReset.PhaseTotals);
+        }
+
+        [Fact]
+        public void FrameStatsRingBuffer_DefersSortingToFourHzAndComputesMedian()
+        {
+            var buf = new FrameStatsRingBuffer();
+            for (int i = 0; i < 40; i++)
+            {
+                buf.Push(8f, 6f, 2f, 7f, 10f);
+            }
+            buf.Push(30f, 25f, 5f, 10f, 30f);
+
+            FrameStatsSummary s1 = buf.GetSummary(1.0, false);
+            int sortsAfterFirst = buf.SortCount;
+            Assert.Equal(1, sortsAfterFirst);
+            Assert.Equal(10f, s1.MedianFrameMs);
+
+            // Within 250 ms -> must NOT re-sort
+            FrameStatsSummary s2 = buf.GetSummary(1.10, false);
+            Assert.Equal(sortsAfterFirst, buf.SortCount);
+            Assert.Equal(s1.P99FrameMs, s2.P99FrameMs);
+
+            // After 250 ms -> sorts again
+            FrameStatsSummary s3 = buf.GetSummary(1.30, false);
+            Assert.Equal(sortsAfterFirst + 1, buf.SortCount);
+            Assert.Equal(30f, s3.P99FrameMs);
         }
 
         [Fact]

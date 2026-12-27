@@ -11,6 +11,9 @@ namespace BetterFPS.Systems
         // Master & global state
         public static volatile bool ModEnabled;
         public static volatile bool ProfilerEnabled;
+        public static ProfilerMode ActiveProfilerMode = ProfilerMode.Standard;
+        public static MemoryOptimizationMode ActiveMemoryMode = MemoryOptimizationMode.Balanced;
+        public static volatile bool EnableAdaptiveIncrementalGc;
         public static volatile bool ThrottleVisualSystems;
         public static float ProfilerSpikeThresholdMs = 5.0f;
 
@@ -120,8 +123,41 @@ namespace BetterFPS.Systems
         public static volatile bool MemoryHighMeshPressure;
         public static volatile bool MemoryUnloadPulsing;
         public static int MemoryUnloadPulseCount;
-        public static float IncrementalGcSliceMs = 1.5f;
+        public static float IncrementalGcSliceMs = 3.0f;
+        public static float OrigGcSliceMs = 3.0f;
+        public static float ActualGcSliceMs = 3.0f;
+        public static volatile bool IncrementalGcTuningEnabled;
+        public static double ManagedHeapMb;
+        public static double ManagedPeakHeapMb;
+        public static double ManagedAllocRateMbPerSec;
+        public static double ManagedTotalAllocMb;
+        public static long GcEventTotalCount;
+        public static double GcSpikeTotalFrameMs;
+        public static double GcSpikeMaxFrameMs;
+        public static double AdaptiveGcActualExecMs;
         public static FrameStatsSummary LatestFrameSummary;
+
+        // v1.0.5 Frame Stability (Dual Spikes + Adaptive GC) & RAM Telemetry
+        public static long DualTotalSpikes;
+        public static long DualAbsSpikes;
+        public static long DualRelSpikes;
+        public static long DualGcCorrelatedSpikes;
+        public static volatile bool GcNonGenerational;
+        public static long AdaptiveGcCalls;
+        public static double AdaptiveGcTotalBudgetMs;
+        public static volatile bool AdaptiveGcAutoDisabled;
+        public static float RollingMedianFrameMs;
+        public static float RollingP99FrameMs;
+        public static int VtCpuCacheOrigMb;
+        public static int VtCpuCacheAppliedMb;
+        public static int AsyncUploadTimeSliceOrig;
+        public static int AsyncUploadTimeSliceApplied;
+        public static volatile bool AsyncUploadPersistentApplied = true;
+        public static int AsyncUploadBufferSizeApplied;
+        public static volatile bool DiscardUnusedMipsApplied;
+        public static int UiCacheCleanCount;
+        public static double UiCacheReclaimedMb;
+        public static string LastSpikeSummary = string.Empty;
 
         // Patch status telemetry
         public static int UpdateSystemTranspiledCount;

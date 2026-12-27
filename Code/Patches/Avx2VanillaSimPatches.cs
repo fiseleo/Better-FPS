@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using BetterFPS.Infrastructure;
 using BetterFPS.Systems;
+using Colossal.Serialization.Entities;
 using Game.Prefabs;
 using Game.Rendering;
 using Game.Simulation;
@@ -19,99 +20,136 @@ namespace BetterFPS.Patches
     /// Accelerates 8 vanilla CS2 dense-grid simulation/render systems asynchronously on Unity Job
     /// worker threads using native 256-bit AVX2 + FMA3 kernels. Strictly vanilla-only:
     /// never touches or intercepts any third-party mod system.
+    ///
+    /// v1.0.5: Zero-boxing hot path using CellMapAccess&lt;T&gt; FieldRefAccess, typed SystemBase.Dependency
+    /// delegates, and a persistent reusable 2D terrain+water height buffer for WindSimulationSystem.
     /// </summary>
     public static unsafe class Avx2VanillaSimPatches
     {
         public const int TotalTargetSystems = 8;
         public static int PatchedSystemCount { get; private set; }
 
-        // Dependency is declared on Unity.Entities.SystemBase (NOT ComponentSystemBase!).
+        // Open-instance delegates for protected Unity.Entities.SystemBase.Dependency (zero boxing).
         private static readonly PropertyInfo DependencyProp =
             AccessTools.Property(typeof(SystemBase), "Dependency");
+        private static readonly Func<SystemBase, JobHandle> GetDependencyDel = CreateDependencyGetter();
+        private static readonly Action<SystemBase, JobHandle> SetDependencyDel = CreateDependencySetter();
 
-        // NoisePollutionSystem
-        private static readonly FieldInfo NoiseMapField =
-            AccessTools.Field(typeof(NoisePollutionSystem), "m_Map");
-        private static readonly FieldInfo NoiseWriteDepsField =
-            AccessTools.Field(typeof(NoisePollutionSystem), "m_WriteDependencies");
-        private static readonly FieldInfo NoiseReadDepsField =
-            AccessTools.Field(typeof(NoisePollutionSystem), "m_ReadDependencies");
+        /// <summary>
+        /// Strongly typed zero-boxing access to CellMapSystem&lt;T&gt; inherited fields.
+        /// </summary>
+        private static class CellMapAccess<T> where T : struct, ISerializable
+        {
+            public static readonly AccessTools.FieldRef<CellMapSystem<T>, NativeArray<T>> MapRef =
+                SafeFieldRef<CellMapSystem<T>, NativeArray<T>>("m_Map");
+            public static readonly AccessTools.FieldRef<CellMapSystem<T>, JobHandle> WriteDepsRef =
+                SafeFieldRef<CellMapSystem<T>, JobHandle>("m_WriteDependencies");
+            public static readonly AccessTools.FieldRef<CellMapSystem<T>, JobHandle> ReadDepsRef =
+                SafeFieldRef<CellMapSystem<T>, JobHandle>("m_ReadDependencies");
+
+            public static bool IsReady => MapRef != null && WriteDepsRef != null && ReadDepsRef != null;
+
+            public static string FindMissing()
+            {
+                string m = null;
+                if (MapRef == null) m = AppendMissing(m, "CellMapSystem.m_Map");
+                if (WriteDepsRef == null) m = AppendMissing(m, "CellMapSystem.m_WriteDependencies");
+                if (ReadDepsRef == null) m = AppendMissing(m, "CellMapSystem.m_ReadDependencies");
+                return m;
+            }
+        }
 
         // GroundPollutionSystem
-        private static readonly FieldInfo GroundMapField =
-            AccessTools.Field(typeof(GroundPollutionSystem), "m_Map");
-        private static readonly FieldInfo GroundWriteDepsField =
-            AccessTools.Field(typeof(GroundPollutionSystem), "m_WriteDependencies");
-        private static readonly FieldInfo GroundReadDepsField =
-            AccessTools.Field(typeof(GroundPollutionSystem), "m_ReadDependencies");
-        private static readonly FieldInfo GroundSimField =
-            AccessTools.Field(typeof(GroundPollutionSystem), "m_SimulationSystem");
-        private static readonly FieldInfo GroundParamQueryField =
-            AccessTools.Field(typeof(GroundPollutionSystem), "m_PollutionParameterGroup");
+        private static readonly AccessTools.FieldRef<GroundPollutionSystem, SimulationSystem> GroundSimRef =
+            SafeFieldRef<GroundPollutionSystem, SimulationSystem>("m_SimulationSystem");
+        private static readonly AccessTools.FieldRef<GroundPollutionSystem, EntityQuery> GroundParamQueryRef =
+            SafeFieldRef<GroundPollutionSystem, EntityQuery>("m_PollutionParameterGroup");
 
         // AirPollutionSystem
-        private static readonly FieldInfo AirMapField =
-            AccessTools.Field(typeof(AirPollutionSystem), "m_Map");
-        private static readonly FieldInfo AirWriteDepsField =
-            AccessTools.Field(typeof(AirPollutionSystem), "m_WriteDependencies");
-        private static readonly FieldInfo AirReadDepsField =
-            AccessTools.Field(typeof(AirPollutionSystem), "m_ReadDependencies");
-        private static readonly FieldInfo AirWindSysField =
-            AccessTools.Field(typeof(AirPollutionSystem), "m_WindSystem");
-        private static readonly FieldInfo AirSimField =
-            AccessTools.Field(typeof(AirPollutionSystem), "m_SimulationSystem");
-        private static readonly FieldInfo AirParamQueryField =
-            AccessTools.Field(typeof(AirPollutionSystem), "m_PollutionParameterQuery");
+        private static readonly AccessTools.FieldRef<AirPollutionSystem, WindSystem> AirWindSysRef =
+            SafeFieldRef<AirPollutionSystem, WindSystem>("m_WindSystem");
+        private static readonly AccessTools.FieldRef<AirPollutionSystem, SimulationSystem> AirSimRef =
+            SafeFieldRef<AirPollutionSystem, SimulationSystem>("m_SimulationSystem");
+        private static readonly AccessTools.FieldRef<AirPollutionSystem, EntityQuery> AirParamQueryRef =
+            SafeFieldRef<AirPollutionSystem, EntityQuery>("m_PollutionParameterQuery");
 
         // WindSimulationSystem
-        private static readonly FieldInfo WindTerrainSysField =
-            AccessTools.Field(typeof(WindSimulationSystem), "m_TerrainSystem");
-        private static readonly FieldInfo WindWaterSysField =
-            AccessTools.Field(typeof(WindSimulationSystem), "m_WaterSystem");
-        private static readonly FieldInfo WindOddField =
-            AccessTools.Field(typeof(WindSimulationSystem), "m_Odd");
-        private static readonly FieldInfo WindDepsField =
-            AccessTools.Field(typeof(WindSimulationSystem), "m_Deps");
-        private static readonly FieldInfo WindCellsField =
-            AccessTools.Field(typeof(WindSimulationSystem), "m_Cells");
-
-        // TrafficAmbienceSystem
-        private static readonly FieldInfo TrafficMapField =
-            AccessTools.Field(typeof(TrafficAmbienceSystem), "m_Map");
-        private static readonly FieldInfo TrafficWriteDepsField =
-            AccessTools.Field(typeof(TrafficAmbienceSystem), "m_WriteDependencies");
-        private static readonly FieldInfo TrafficReadDepsField =
-            AccessTools.Field(typeof(TrafficAmbienceSystem), "m_ReadDependencies");
-
-        // ZoneAmbienceSystem
-        private static readonly FieldInfo ZoneMapField =
-            AccessTools.Field(typeof(ZoneAmbienceSystem), "m_Map");
-        private static readonly FieldInfo ZoneWriteDepsField =
-            AccessTools.Field(typeof(ZoneAmbienceSystem), "m_WriteDependencies");
-        private static readonly FieldInfo ZoneReadDepsField =
-            AccessTools.Field(typeof(ZoneAmbienceSystem), "m_ReadDependencies");
+        private static readonly AccessTools.FieldRef<WindSimulationSystem, TerrainSystem> WindTerrainSysRef =
+            SafeFieldRef<WindSimulationSystem, TerrainSystem>("m_TerrainSystem");
+        private static readonly AccessTools.FieldRef<WindSimulationSystem, WaterSystem> WindWaterSysRef =
+            SafeFieldRef<WindSimulationSystem, WaterSystem>("m_WaterSystem");
+        private static readonly AccessTools.FieldRef<WindSimulationSystem, bool> WindOddRef =
+            SafeFieldRef<WindSimulationSystem, bool>("m_Odd");
+        private static readonly AccessTools.FieldRef<WindSimulationSystem, JobHandle> WindDepsRef =
+            SafeFieldRef<WindSimulationSystem, JobHandle>("m_Deps");
+        private static readonly AccessTools.FieldRef<WindSimulationSystem, NativeArray<WindSimulationSystem.WindCell>> WindCellsRef =
+            SafeFieldRef<WindSimulationSystem, NativeArray<WindSimulationSystem.WindCell>>("m_Cells");
 
         // GroundWaterSystem
-        private static readonly FieldInfo GwMapField =
-            AccessTools.Field(typeof(GroundWaterSystem), "m_Map");
-        private static readonly FieldInfo GwWriteDepsField =
-            AccessTools.Field(typeof(GroundWaterSystem), "m_WriteDependencies");
-        private static readonly FieldInfo GwReadDepsField =
-            AccessTools.Field(typeof(GroundWaterSystem), "m_ReadDependencies");
-        private static readonly FieldInfo GwParamQueryField =
-            AccessTools.Field(typeof(GroundWaterSystem), "m_ParameterQuery");
+        private static readonly AccessTools.FieldRef<GroundWaterSystem, EntityQuery> GwParamQueryRef =
+            SafeFieldRef<GroundWaterSystem, EntityQuery>("m_ParameterQuery");
 
         // WindTextureSystem
-        private static readonly FieldInfo WtWindSysField =
-            AccessTools.Field(typeof(WindTextureSystem), "m_WindSystem");
-        private static readonly FieldInfo WtTextureField =
-            AccessTools.Field(typeof(WindTextureSystem), "m_WindTexture");
-        private static readonly FieldInfo WtUpdateHandleField =
-            AccessTools.Field(typeof(WindTextureSystem), "m_UpdateHandle");
-        private static readonly FieldInfo WtRequireUpdateField =
-            AccessTools.Field(typeof(WindTextureSystem), "m_RequireUpdate");
-        private static readonly FieldInfo WtRequireApplyField =
-            AccessTools.Field(typeof(WindTextureSystem), "m_RequireApply");
+        private static readonly AccessTools.FieldRef<WindTextureSystem, WindSystem> WtWindSysRef =
+            SafeFieldRef<WindTextureSystem, WindSystem>("m_WindSystem");
+        private static readonly AccessTools.FieldRef<WindTextureSystem, Texture2D> WtTextureRef =
+            SafeFieldRef<WindTextureSystem, Texture2D>("m_WindTexture");
+        private static readonly AccessTools.FieldRef<WindTextureSystem, JobHandle> WtUpdateHandleRef =
+            SafeFieldRef<WindTextureSystem, JobHandle>("m_UpdateHandle");
+        private static readonly AccessTools.FieldRef<WindTextureSystem, bool> WtRequireUpdateRef =
+            SafeFieldRef<WindTextureSystem, bool>("m_RequireUpdate");
+        private static readonly AccessTools.FieldRef<WindTextureSystem, bool> WtRequireApplyRef =
+            SafeFieldRef<WindTextureSystem, bool>("m_RequireApply");
+
+        // Persistent reusable height buffer for WindSimulationSystem.UpdateWindVelocityJob (Phase 1: still resampled every step).
+        private static NativeArray<float> _windHeightsBuffer;
+        private static int _windHeightsLength;
+        private static JobHandle _windHeightsLastHandle;
+
+        private static Func<SystemBase, JobHandle> CreateDependencyGetter()
+        {
+            try
+            {
+                MethodInfo mi = DependencyProp?.GetGetMethod(true);
+                if (mi == null) return null;
+                return (Func<SystemBase, JobHandle>)Delegate.CreateDelegate(typeof(Func<SystemBase, JobHandle>), mi);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Action<SystemBase, JobHandle> CreateDependencySetter()
+        {
+            try
+            {
+                MethodInfo mi = DependencyProp?.GetSetMethod(true);
+                if (mi == null) return null;
+                return (Action<SystemBase, JobHandle>)Delegate.CreateDelegate(typeof(Action<SystemBase, JobHandle>), mi);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static AccessTools.FieldRef<T, TField> SafeFieldRef<T, TField>(string fieldName) where T : class
+        {
+            try
+            {
+                return AccessTools.FieldRefAccess<T, TField>(fieldName);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string AppendMissing(string existing, string item)
+        {
+            return existing == null ? item : existing + ", " + item;
+        }
 
         private struct Avx2NoisePollutionJob : IJob
         {
@@ -207,7 +245,7 @@ namespace BetterFPS.Patches
         {
             [NativeDisableParallelForRestriction]
             public NativeArray<WindSimulationSystem.WindCell> Cells;
-            [ReadOnly] [DeallocateOnJobCompletion]
+            [ReadOnly]
             public NativeArray<float> Heights2D;
             public int ResX;
             public int ResY;
@@ -290,6 +328,24 @@ namespace BetterFPS.Patches
             }
         }
 
+        public static void DisposePersistentBuffers()
+        {
+            try
+            {
+                _windHeightsLastHandle.Complete();
+                _windHeightsLastHandle = default(JobHandle);
+                if (_windHeightsBuffer.IsCreated)
+                {
+                    _windHeightsBuffer.Dispose();
+                }
+                _windHeightsLength = 0;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.Warn("DisposePersistentBuffers warning: " + ex.Message);
+            }
+        }
+
         public static void Apply(Harmony harmony)
         {
             PatchedSystemCount = 0;
@@ -298,54 +354,60 @@ namespace BetterFPS.Patches
             if (harmony == null)
                 return;
 
+            string depMissing = null;
+            if (GetDependencyDel == null) depMissing = AppendMissing(depMissing, "SystemBase.get_Dependency");
+            if (SetDependencyDel == null) depMissing = AppendMissing(depMissing, "SystemBase.set_Dependency");
+
             int count = 0;
             count += TryPatch(harmony, typeof(NoisePollutionSystem), nameof(PrefixNoisePollution),
-                FindMissing(
-                    ("m_Map", NoiseMapField), ("m_WriteDependencies", NoiseWriteDepsField), ("m_ReadDependencies", NoiseReadDepsField)));
-            count += TryPatch(harmony, typeof(GroundPollutionSystem), nameof(PrefixGroundPollution),
-                FindMissing(
-                    ("m_Map", GroundMapField), ("m_WriteDependencies", GroundWriteDepsField), ("m_ReadDependencies", GroundReadDepsField),
-                    ("m_SimulationSystem", GroundSimField), ("m_PollutionParameterGroup", GroundParamQueryField), ("SystemBase.Dependency", DependencyProp)));
-            count += TryPatch(harmony, typeof(AirPollutionSystem), nameof(PrefixAirPollution),
-                FindMissing(
-                    ("m_Map", AirMapField), ("m_WriteDependencies", AirWriteDepsField), ("m_ReadDependencies", AirReadDepsField),
-                    ("m_WindSystem", AirWindSysField), ("m_SimulationSystem", AirSimField), ("m_PollutionParameterQuery", AirParamQueryField), ("SystemBase.Dependency", DependencyProp)));
-            count += TryPatch(harmony, typeof(WindSimulationSystem), nameof(PrefixWindSimulation),
-                FindMissing(
-                    ("m_TerrainSystem", WindTerrainSysField), ("m_WaterSystem", WindWaterSysField),
-                    ("m_Odd", WindOddField), ("m_Deps", WindDepsField),
-                    ("m_Cells", WindCellsField), ("SystemBase.Dependency", DependencyProp)));
-            count += TryPatch(harmony, typeof(TrafficAmbienceSystem), nameof(PrefixTrafficAmbience),
-                FindMissing(
-                    ("m_Map", TrafficMapField), ("m_WriteDependencies", TrafficWriteDepsField), ("m_ReadDependencies", TrafficReadDepsField), ("SystemBase.Dependency", DependencyProp)));
-            count += TryPatch(harmony, typeof(ZoneAmbienceSystem), nameof(PrefixZoneAmbience),
-                FindMissing(
-                    ("m_Map", ZoneMapField), ("m_WriteDependencies", ZoneWriteDepsField), ("m_ReadDependencies", ZoneReadDepsField), ("SystemBase.Dependency", DependencyProp)));
-            count += TryPatch(harmony, typeof(GroundWaterSystem), nameof(PrefixGroundWater),
-                FindMissing(
-                    ("m_Map", GwMapField), ("m_WriteDependencies", GwWriteDepsField), ("m_ReadDependencies", GwReadDepsField),
-                    ("m_ParameterQuery", GwParamQueryField), ("SystemBase.Dependency", DependencyProp)));
-            count += TryPatch(harmony, typeof(WindTextureSystem), nameof(PrefixWindTexture),
-                FindMissing(
-                    ("m_WindSystem", WtWindSysField), ("m_WindTexture", WtTextureField), ("m_UpdateHandle", WtUpdateHandleField),
-                    ("m_RequireUpdate", WtRequireUpdateField), ("m_RequireApply", WtRequireApplyField)));
+                CellMapAccess<NoisePollution>.FindMissing());
+
+            string groundMissing = CellMapAccess<GroundPollution>.FindMissing();
+            if (GroundSimRef == null) groundMissing = AppendMissing(groundMissing, "m_SimulationSystem");
+            if (GroundParamQueryRef == null) groundMissing = AppendMissing(groundMissing, "m_PollutionParameterGroup");
+            if (depMissing != null) groundMissing = AppendMissing(groundMissing, depMissing);
+            count += TryPatch(harmony, typeof(GroundPollutionSystem), nameof(PrefixGroundPollution), groundMissing);
+
+            string airMissing = CellMapAccess<AirPollution>.FindMissing();
+            if (AirWindSysRef == null) airMissing = AppendMissing(airMissing, "m_WindSystem");
+            if (AirSimRef == null) airMissing = AppendMissing(airMissing, "m_SimulationSystem");
+            if (AirParamQueryRef == null) airMissing = AppendMissing(airMissing, "m_PollutionParameterQuery");
+            if (depMissing != null) airMissing = AppendMissing(airMissing, depMissing);
+            count += TryPatch(harmony, typeof(AirPollutionSystem), nameof(PrefixAirPollution), airMissing);
+
+            string windMissing = null;
+            if (WindTerrainSysRef == null) windMissing = AppendMissing(windMissing, "m_TerrainSystem");
+            if (WindWaterSysRef == null) windMissing = AppendMissing(windMissing, "m_WaterSystem");
+            if (WindOddRef == null) windMissing = AppendMissing(windMissing, "m_Odd");
+            if (WindDepsRef == null) windMissing = AppendMissing(windMissing, "m_Deps");
+            if (WindCellsRef == null) windMissing = AppendMissing(windMissing, "m_Cells");
+            if (depMissing != null) windMissing = AppendMissing(windMissing, depMissing);
+            count += TryPatch(harmony, typeof(WindSimulationSystem), nameof(PrefixWindSimulation), windMissing);
+
+            string trafficMissing = CellMapAccess<TrafficAmbienceCell>.FindMissing();
+            if (depMissing != null) trafficMissing = AppendMissing(trafficMissing, depMissing);
+            count += TryPatch(harmony, typeof(TrafficAmbienceSystem), nameof(PrefixTrafficAmbience), trafficMissing);
+
+            string zoneMissing = CellMapAccess<ZoneAmbienceCell>.FindMissing();
+            if (depMissing != null) zoneMissing = AppendMissing(zoneMissing, depMissing);
+            count += TryPatch(harmony, typeof(ZoneAmbienceSystem), nameof(PrefixZoneAmbience), zoneMissing);
+
+            string gwMissing = CellMapAccess<GroundWater>.FindMissing();
+            if (GwParamQueryRef == null) gwMissing = AppendMissing(gwMissing, "m_ParameterQuery");
+            if (depMissing != null) gwMissing = AppendMissing(gwMissing, depMissing);
+            count += TryPatch(harmony, typeof(GroundWaterSystem), nameof(PrefixGroundWater), gwMissing);
+
+            string wtMissing = null;
+            if (WtWindSysRef == null) wtMissing = AppendMissing(wtMissing, "m_WindSystem");
+            if (WtTextureRef == null) wtMissing = AppendMissing(wtMissing, "m_WindTexture");
+            if (WtUpdateHandleRef == null) wtMissing = AppendMissing(wtMissing, "m_UpdateHandle");
+            if (WtRequireUpdateRef == null) wtMissing = AppendMissing(wtMissing, "m_RequireUpdate");
+            if (WtRequireApplyRef == null) wtMissing = AppendMissing(wtMissing, "m_RequireApply");
+            count += TryPatch(harmony, typeof(WindTextureSystem), nameof(PrefixWindTexture), wtMissing);
 
             PatchedSystemCount = count;
             BetterFpsRuntimeState.Avx2PatchedSystemsCount = count;
-            ModDiagnostics.Info("Avx2VanillaSimPatches installed on " + count + "/" + TotalTargetSystems + " vanilla CS2 systems.");
-        }
-
-        private static string FindMissing(params (string Name, MemberInfo Member)[] members)
-        {
-            string missing = null;
-            for (int i = 0; i < members.Length; i++)
-            {
-                if (members[i].Member == null)
-                {
-                    missing = missing == null ? members[i].Name : missing + ", " + members[i].Name;
-                }
-            }
-            return missing;
+            ModDiagnostics.Info("Avx2VanillaSimPatches (zero-boxing FieldRef) installed on " + count + "/" + TotalTargetSystems + " vanilla CS2 systems.");
         }
 
         private static int TryPatch(Harmony harmony, Type systemType, string prefixName, string missingFields)
@@ -362,7 +424,7 @@ namespace BetterFPS.Patches
                 return 0;
             }
             harmony.Patch(onUpdate, prefix: new HarmonyMethod(typeof(Avx2VanillaSimPatches), prefixName));
-            ModDiagnostics.Info("Patched vanilla " + systemType.Name + ".OnUpdate for AVX2+FMA3 execution.");
+            ModDiagnostics.Info("Patched vanilla " + systemType.Name + ".OnUpdate for zero-boxing AVX2+FMA3 execution.");
             return 1;
         }
 
@@ -379,15 +441,14 @@ namespace BetterFPS.Patches
                 return true;
 
             int size = NoisePollutionSystem.kTextureSize;
-            var map = (NativeArray<NoisePollution>)NoiseMapField.GetValue(__instance);
+            NativeArray<NoisePollution> map = CellMapAccess<NoisePollution>.MapRef(__instance);
             if (!map.IsCreated || map.Length != size * size || size < 16 || size > 1024 || (size & 15) != 0)
                 return true;
 
-            var writeDeps = (JobHandle)NoiseWriteDepsField.GetValue(__instance);
-            var readDeps = (JobHandle)NoiseReadDepsField.GetValue(__instance);
+            ref JobHandle writeDeps = ref CellMapAccess<NoisePollution>.WriteDepsRef(__instance);
+            JobHandle readDeps = CellMapAccess<NoisePollution>.ReadDepsRef(__instance);
             var job = new Avx2NoisePollutionJob { PollutionMap = map, Size = size };
-            JobHandle handle = job.Schedule(JobHandle.CombineDependencies(readDeps, writeDeps));
-            NoiseWriteDepsField.SetValue(__instance, handle);
+            writeDeps = job.Schedule(JobHandle.CombineDependencies(readDeps, writeDeps));
             return false;
         }
 
@@ -396,18 +457,18 @@ namespace BetterFPS.Patches
             if (!ShouldRunAvx2() || __instance == null)
                 return true;
 
-            var map = (NativeArray<GroundPollution>)GroundMapField.GetValue(__instance);
+            NativeArray<GroundPollution> map = CellMapAccess<GroundPollution>.MapRef(__instance);
             if (!map.IsCreated || map.Length <= 0)
                 return true;
 
-            var sim = GroundSimField.GetValue(__instance) as SimulationSystem;
-            var paramQuery = (EntityQuery)GroundParamQueryField.GetValue(__instance);
+            SimulationSystem sim = GroundSimRef(__instance);
+            ref EntityQuery paramQuery = ref GroundParamQueryRef(__instance);
             if (sim == null || !paramQuery.TryGetSingleton(out PollutionParameterData parameters))
                 return true;
 
-            var writeDeps = (JobHandle)GroundWriteDepsField.GetValue(__instance);
-            var readDeps = (JobHandle)GroundReadDepsField.GetValue(__instance);
-            var curDep = (JobHandle)DependencyProp.GetValue(__instance);
+            ref JobHandle writeDeps = ref CellMapAccess<GroundPollution>.WriteDepsRef(__instance);
+            JobHandle readDeps = CellMapAccess<GroundPollution>.ReadDepsRef(__instance);
+            JobHandle curDep = GetDependencyDel(__instance);
 
             uint seed = MixSeed(sim.frameIndex, (uint)Environment.TickCount);
             float fadeAmount = (float)parameters.m_GroundFade / (float)GroundPollutionSystem.kUpdatesPerDay;
@@ -419,8 +480,8 @@ namespace BetterFPS.Patches
                 Seed = seed
             };
             JobHandle handle = job.Schedule(JobHandle.CombineDependencies(writeDeps, readDeps, curDep));
-            GroundWriteDepsField.SetValue(__instance, handle);
-            DependencyProp.SetValue(__instance, JobHandle.CombineDependencies(readDeps, handle));
+            writeDeps = handle;
+            SetDependencyDel(__instance, JobHandle.CombineDependencies(readDeps, handle));
             return false;
         }
 
@@ -431,13 +492,13 @@ namespace BetterFPS.Patches
 
             int pollSize = AirPollutionSystem.kTextureSize;
             int windSize = WindSystem.kTextureSize;
-            var map = (NativeArray<AirPollution>)AirMapField.GetValue(__instance);
+            NativeArray<AirPollution> map = CellMapAccess<AirPollution>.MapRef(__instance);
             if (!map.IsCreated || map.Length != pollSize * pollSize || pollSize < 16 || pollSize > 1024 || (pollSize & 15) != 0)
                 return true;
 
-            var windSys = AirWindSysField.GetValue(__instance) as WindSystem;
-            var sim = AirSimField.GetValue(__instance) as SimulationSystem;
-            var paramQuery = (EntityQuery)AirParamQueryField.GetValue(__instance);
+            WindSystem windSys = AirWindSysRef(__instance);
+            SimulationSystem sim = AirSimRef(__instance);
+            ref EntityQuery paramQuery = ref AirParamQueryRef(__instance);
             if (windSys == null || sim == null || !paramQuery.TryGetSingleton(out PollutionParameterData parameters))
                 return true;
 
@@ -445,9 +506,9 @@ namespace BetterFPS.Patches
             if (!windMap.IsCreated || windMap.Length != windSize * windSize || windSize < 4 || windSize > 1024)
                 return true;
 
-            var writeDeps = (JobHandle)AirWriteDepsField.GetValue(__instance);
-            var readDeps = (JobHandle)AirReadDepsField.GetValue(__instance);
-            var curDep = (JobHandle)DependencyProp.GetValue(__instance);
+            ref JobHandle writeDeps = ref CellMapAccess<AirPollution>.WriteDepsRef(__instance);
+            JobHandle readDeps = CellMapAccess<AirPollution>.ReadDepsRef(__instance);
+            JobHandle curDep = GetDependencyDel(__instance);
 
             uint seed = MixSeed(sim.frameIndex, (uint)Environment.TickCount ^ 0x517CC1B7u);
             float fadeAmount = (float)parameters.m_AirFade / (float)AirPollutionSystem.kUpdatesPerDay;
@@ -468,8 +529,8 @@ namespace BetterFPS.Patches
                 JobHandle.CombineDependencies(readDeps, curDep));
             JobHandle handle = job.Schedule(combined);
             windSys.AddReader(handle);
-            AirWriteDepsField.SetValue(__instance, handle);
-            DependencyProp.SetValue(__instance, JobHandle.CombineDependencies(readDeps, handle));
+            writeDeps = handle;
+            SetDependencyDel(__instance, JobHandle.CombineDependencies(readDeps, handle));
             return false;
         }
 
@@ -478,20 +539,20 @@ namespace BetterFPS.Patches
             if (!ShouldRunAvx2() || __instance == null)
                 return true;
 
-            var terrainSys = WindTerrainSysField.GetValue(__instance) as TerrainSystem;
+            TerrainSystem terrainSys = WindTerrainSysRef(__instance);
             if (terrainSys == null || terrainSys.heightmap == null)
                 return true;
 
             int3 res = WindSimulationSystem.kResolution;
-            var cells = (NativeArray<WindSimulationSystem.WindCell>)WindCellsField.GetValue(__instance);
+            NativeArray<WindSimulationSystem.WindCell> cells = WindCellsRef(__instance);
             if (!cells.IsCreated || cells.Length != res.x * res.y * res.z || res.x < 2 || res.y < 2 || res.z < 2)
                 return true;
 
-            bool prevOdd = (bool)WindOddField.GetValue(__instance);
-            var prevDeps = (JobHandle)WindDepsField.GetValue(__instance);
-            var curDep = (JobHandle)DependencyProp.GetValue(__instance);
+            ref bool oddRef = ref WindOddRef(__instance);
+            ref JobHandle depsRef = ref WindDepsRef(__instance);
+            JobHandle curDep = GetDependencyDel(__instance);
 
-            if (!prevOdd)
+            if (!oddRef)
             {
                 // UpdatePressureJob half-step (vanilla flips m_Odd false -> true)
                 float2 wind = __instance.constantWind / 10f;
@@ -504,16 +565,17 @@ namespace BetterFPS.Patches
                     WindX = wind.x,
                     WindY = wind.y
                 };
-                JobHandle handle = job.Schedule(res.z, 2, JobHandle.CombineDependencies(prevDeps, curDep));
-                WindOddField.SetValue(__instance, true);
-                WindDepsField.SetValue(__instance, handle);
-                DependencyProp.SetValue(__instance, handle);
+                JobHandle handle = job.Schedule(res.z, 2, JobHandle.CombineDependencies(depsRef, curDep));
+                oddRef = true;
+                depsRef = handle;
+                SetDependencyDel(__instance, handle);
                 return false;
             }
 
             // UpdateWindVelocityJob half-step (vanilla flips m_Odd true -> false)
-            // Deduplicates 178,605 redundant height samples down to 4,096 (43.6x reduction) + AVX2/FMA3!
-            var waterSys = WindWaterSysField.GetValue(__instance) as WaterSystem;
+            // Phase 1 persistent buffer reuse eliminates repeated Allocator.TempJob allocations
+            // while keeping per-step height sampling for 100% flood/dam/river accuracy.
+            WaterSystem waterSys = WindWaterSysRef(__instance);
             if (waterSys == null)
                 return true;
 
@@ -532,25 +594,31 @@ namespace BetterFPS.Patches
                 return true;
 
             int grid2D = res.x * res.y;
-            var heights2D = new NativeArray<float>(grid2D, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
-            bool scheduled = false;
+            if (!_windHeightsBuffer.IsCreated || _windHeightsLength != grid2D)
+            {
+                DisposePersistentBuffers();
+                _windHeightsBuffer = new NativeArray<float>(grid2D, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                _windHeightsLength = grid2D;
+            }
+
             try
             {
+                JobHandle prepInputDep = JobHandle.CombineDependencies(waterDeps, curDep, _windHeightsLastHandle);
                 var prepJob = new Avx2WindHeightPrepJob
                 {
                     TerrainData = terrainData,
                     WaterData = waterData,
-                    Heights2D = heights2D,
+                    Heights2D = _windHeightsBuffer,
                     Count = grid2D
                 };
-                JobHandle prepHandle = prepJob.Schedule(JobHandle.CombineDependencies(waterDeps, curDep));
+                JobHandle prepHandle = prepJob.Schedule(prepInputDep);
                 waterSys.AddSurfaceReader(prepHandle);
                 terrainSys.AddCPUHeightReader(prepHandle);
 
                 var velJob = new Avx2WindVelocityJob
                 {
                     Cells = cells,
-                    Heights2D = heights2D,
+                    Heights2D = _windHeightsBuffer,
                     ResX = res.x,
                     ResY = res.y,
                     ResZ = res.z,
@@ -562,18 +630,16 @@ namespace BetterFPS.Patches
                     VerticalSlowdown = WindSimulationSystem.kVerticalSlowdown,
                     ChangeFactor = WindSimulationSystem.kChangeFactor
                 };
-                JobHandle velHandle = velJob.Schedule(res.z - 1, 2, JobHandle.CombineDependencies(prevDeps, prepHandle));
-                scheduled = true;
+                JobHandle velHandle = velJob.Schedule(res.z - 1, 2, JobHandle.CombineDependencies(depsRef, prepHandle));
 
-                WindOddField.SetValue(__instance, false);
-                WindDepsField.SetValue(__instance, velHandle);
-                DependencyProp.SetValue(__instance, velHandle);
+                _windHeightsLastHandle = velHandle;
+                oddRef = false;
+                depsRef = velHandle;
+                SetDependencyDel(__instance, velHandle);
                 return false;
             }
             catch (Exception ex)
             {
-                if (!scheduled && heights2D.IsCreated)
-                    heights2D.Dispose();
                 ModDiagnostics.Warn("Avx2WindVelocity fallback to vanilla: " + ex.Message);
                 return true;
             }
@@ -584,18 +650,18 @@ namespace BetterFPS.Patches
             if (!ShouldRunAvx2() || __instance == null)
                 return true;
 
-            var map = (NativeArray<TrafficAmbienceCell>)TrafficMapField.GetValue(__instance);
+            NativeArray<TrafficAmbienceCell> map = CellMapAccess<TrafficAmbienceCell>.MapRef(__instance);
             if (!map.IsCreated || map.Length <= 0)
                 return true;
 
-            var writeDeps = (JobHandle)TrafficWriteDepsField.GetValue(__instance);
-            var readDeps = (JobHandle)TrafficReadDepsField.GetValue(__instance);
-            var curDep = (JobHandle)DependencyProp.GetValue(__instance);
+            ref JobHandle writeDeps = ref CellMapAccess<TrafficAmbienceCell>.WriteDepsRef(__instance);
+            JobHandle readDeps = CellMapAccess<TrafficAmbienceCell>.ReadDepsRef(__instance);
+            JobHandle curDep = GetDependencyDel(__instance);
 
             var job = new Avx2TrafficAmbienceJob { TrafficMap = map };
             JobHandle handle = job.Schedule(JobHandle.CombineDependencies(writeDeps, readDeps, curDep));
-            TrafficWriteDepsField.SetValue(__instance, handle);
-            DependencyProp.SetValue(__instance, JobHandle.CombineDependencies(readDeps, handle));
+            writeDeps = handle;
+            SetDependencyDel(__instance, JobHandle.CombineDependencies(readDeps, handle));
             return false;
         }
 
@@ -604,18 +670,18 @@ namespace BetterFPS.Patches
             if (!ShouldRunAvx2() || __instance == null || UnsafeUtility.SizeOf<ZoneAmbienceCell>() != 160)
                 return true;
 
-            var map = (NativeArray<ZoneAmbienceCell>)ZoneMapField.GetValue(__instance);
+            NativeArray<ZoneAmbienceCell> map = CellMapAccess<ZoneAmbienceCell>.MapRef(__instance);
             if (!map.IsCreated || map.Length <= 0)
                 return true;
 
-            var writeDeps = (JobHandle)ZoneWriteDepsField.GetValue(__instance);
-            var readDeps = (JobHandle)ZoneReadDepsField.GetValue(__instance);
-            var curDep = (JobHandle)DependencyProp.GetValue(__instance);
+            ref JobHandle writeDeps = ref CellMapAccess<ZoneAmbienceCell>.WriteDepsRef(__instance);
+            JobHandle readDeps = CellMapAccess<ZoneAmbienceCell>.ReadDepsRef(__instance);
+            JobHandle curDep = GetDependencyDel(__instance);
 
             var job = new Avx2ZoneAmbienceJob { ZoneMap = map };
             JobHandle handle = job.Schedule(JobHandle.CombineDependencies(writeDeps, readDeps, curDep));
-            ZoneWriteDepsField.SetValue(__instance, handle);
-            DependencyProp.SetValue(__instance, JobHandle.CombineDependencies(readDeps, handle));
+            writeDeps = handle;
+            SetDependencyDel(__instance, JobHandle.CombineDependencies(readDeps, handle));
             return false;
         }
 
@@ -625,17 +691,17 @@ namespace BetterFPS.Patches
                 return true;
 
             int size = GroundWaterSystem.kTextureSize;
-            var map = (NativeArray<GroundWater>)GwMapField.GetValue(__instance);
+            NativeArray<GroundWater> map = CellMapAccess<GroundWater>.MapRef(__instance);
             if (!map.IsCreated || map.Length != size * size || size < 16 || size > 1024 || (size & 15) != 0)
                 return true;
 
-            var paramQuery = (EntityQuery)GwParamQueryField.GetValue(__instance);
+            ref EntityQuery paramQuery = ref GwParamQueryRef(__instance);
             if (!paramQuery.TryGetSingleton(out WaterPipeParameterData parameters))
                 return true;
 
-            var writeDeps = (JobHandle)GwWriteDepsField.GetValue(__instance);
-            var readDeps = (JobHandle)GwReadDepsField.GetValue(__instance);
-            var curDep = (JobHandle)DependencyProp.GetValue(__instance);
+            ref JobHandle writeDeps = ref CellMapAccess<GroundWater>.WriteDepsRef(__instance);
+            JobHandle readDeps = CellMapAccess<GroundWater>.ReadDepsRef(__instance);
+            JobHandle curDep = GetDependencyDel(__instance);
 
             var job = new Avx2GroundWaterJob
             {
@@ -645,8 +711,8 @@ namespace BetterFPS.Patches
                 Purification = parameters.m_GroundwaterPurification
             };
             JobHandle handle = job.Schedule(JobHandle.CombineDependencies(writeDeps, readDeps, curDep));
-            GwWriteDepsField.SetValue(__instance, handle);
-            DependencyProp.SetValue(__instance, JobHandle.CombineDependencies(readDeps, handle));
+            writeDeps = handle;
+            SetDependencyDel(__instance, JobHandle.CombineDependencies(readDeps, handle));
             return false;
         }
 
@@ -655,12 +721,12 @@ namespace BetterFPS.Patches
             if (!ShouldRunAvx2() || __instance == null)
                 return true;
 
-            bool requireUpdate = (bool)WtRequireUpdateField.GetValue(__instance);
-            if (!requireUpdate)
+            ref bool requireUpdateRef = ref WtRequireUpdateRef(__instance);
+            if (!requireUpdateRef)
                 return false;
 
-            var windSys = WtWindSysField.GetValue(__instance) as WindSystem;
-            var windTex = WtTextureField.GetValue(__instance) as Texture2D;
+            WindSystem windSys = WtWindSysRef(__instance);
+            Texture2D windTex = WtTextureRef(__instance);
             if (windSys == null || windTex == null)
                 return true;
 
@@ -669,8 +735,8 @@ namespace BetterFPS.Patches
             if (!windMap.IsCreated || !texData.IsCreated || windMap.Length <= 0 || windMap.Length != texData.Length)
                 return true;
 
-            WtRequireUpdateField.SetValue(__instance, false);
-            WtRequireApplyField.SetValue(__instance, true);
+            requireUpdateRef = false;
+            WtRequireApplyRef(__instance) = true;
 
             var job = new Avx2WindTextureCopyJob
             {
@@ -678,7 +744,7 @@ namespace BetterFPS.Patches
                 WindTexture = texData
             };
             JobHandle handle = job.Schedule(deps);
-            WtUpdateHandleField.SetValue(__instance, handle);
+            WtUpdateHandleRef(__instance) = handle;
             windSys.AddReader(handle);
             return false;
         }

@@ -50,6 +50,14 @@ namespace BetterFPS.Infrastructure
             _entries[settings.GetEnumValueLocaleID(ShaderQualityTier.Medium)] = T("enum.shader.medium", "Medium");
             _entries[settings.GetEnumValueLocaleID(ShaderQualityTier.Low)] = T("enum.shader.low", "Low");
 
+            _entries[settings.GetEnumValueLocaleID(ProfilerMode.Lite)] = T("enum.profmode.lite", "Lite");
+            _entries[settings.GetEnumValueLocaleID(ProfilerMode.Standard)] = T("enum.profmode.standard", "Standard");
+            _entries[settings.GetEnumValueLocaleID(ProfilerMode.Full)] = T("enum.profmode.full", "Full");
+
+            _entries[settings.GetEnumValueLocaleID(MemoryOptimizationMode.Performance)] = T("enum.memmode.performance", "Performance");
+            _entries[settings.GetEnumValueLocaleID(MemoryOptimizationMode.Balanced)] = T("enum.memmode.balanced", "Balanced");
+            _entries[settings.GetEnumValueLocaleID(MemoryOptimizationMode.LowMemory)] = T("enum.memmode.low", "Low Memory");
+
             // General
             AddOpt(settings, nameof(BetterFpsSettings.CurrentLocale), T, "option.language");
             AddOpt(settings, nameof(BetterFpsSettings.EnableMod), T, "option.enable_mod");
@@ -108,11 +116,13 @@ namespace BetterFPS.Infrastructure
             AddOpt(settings, nameof(BetterFpsSettings.GovernorAllowSimPreferenceSwitch), T, "option.gov_sim_pref");
 
             // Memory & Sim
+            AddOpt(settings, nameof(BetterFpsSettings.MemoryMode), T, "option.memory_mode");
             AddOpt(settings, nameof(BetterFpsSettings.EnableVramMeshGuard), T, "option.vram_guard");
             AddOpt(settings, nameof(BetterFpsSettings.StrictMeshMemoryBudget), T, "option.strict_mesh_budget");
             AddOpt(settings, nameof(BetterFpsSettings.MeshMemoryBudgetMb), T, "option.mesh_budget_mb");
             AddOpt(settings, nameof(BetterFpsSettings.EnableIncrementalGcTuning), T, "option.gc_tuning");
             AddOpt(settings, nameof(BetterFpsSettings.IncrementalGcTimeSliceMs), T, "option.gc_slice_ms");
+            AddOpt(settings, nameof(BetterFpsSettings.EnableAdaptiveIncrementalGc), T, "option.adaptive_gc");
             AddOpt(settings, nameof(BetterFpsSettings.EnableLateGameSimThrottler), T, "option.late_game_sim_throttle");
             AddOpt(settings, nameof(BetterFpsSettings.LateGameSimStride), T, "option.late_game_sim_stride");
             AddOpt(settings, nameof(BetterFpsSettings.EnableHalfRateAuxRender), T, "option.half_rate_aux_render");
@@ -126,6 +136,7 @@ namespace BetterFPS.Infrastructure
             AddOpt(settings, nameof(BetterFpsSettings.ThrottleNonCriticalVisualSystems), T, "option.throttle_visual");
 
             // Profiler
+            AddOpt(settings, nameof(BetterFpsSettings.ActiveProfilerMode), T, "option.profiler_mode");
             AddOpt(settings, nameof(BetterFpsSettings.EnableLiveProfiler), T, "option.profiler_enable");
             AddOpt(settings, nameof(BetterFpsSettings.ProfilerSpikeThresholdMs), T, "option.profiler_spike_ms");
             AddOpt(settings, nameof(BetterFpsSettings.ExportProfilerReportButton), T, "option.profiler_export");

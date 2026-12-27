@@ -47,6 +47,20 @@ namespace BetterFPS.Domain
         SimulationSpeed = 3
     }
 
+    public enum ProfilerMode
+    {
+        Lite = 0,
+        Standard = 1,
+        Full = 2
+    }
+
+    public enum MemoryOptimizationMode
+    {
+        Performance = 0,
+        Balanced = 1,
+        LowMemory = 2
+    }
+
     public sealed class PresetProfile
     {
         public PerformancePreset Preset { get; set; }
@@ -107,6 +121,8 @@ namespace BetterFPS.Domain
         public bool StrictMeshMemoryBudget { get; set; }
         public bool EnableIncrementalGcTuning { get; set; }
         public float IncrementalGcTimeSliceMs { get; set; }
+        public MemoryOptimizationMode MemoryMode { get; set; }
+        public bool EnableAdaptiveIncrementalGc { get; set; }
     }
 
     public static class PresetCatalog
@@ -175,7 +191,9 @@ namespace BetterFPS.Domain
                         EnableVramMeshGuard = true,
                         StrictMeshMemoryBudget = false,
                         EnableIncrementalGcTuning = true,
-                        IncrementalGcTimeSliceMs = 2.0f
+                        IncrementalGcTimeSliceMs = 2.0f,
+                        MemoryMode = MemoryOptimizationMode.Performance,
+                        EnableAdaptiveIncrementalGc = false
                     };
 
                 case PerformancePreset.Balanced:
@@ -238,7 +256,9 @@ namespace BetterFPS.Domain
                         EnableVramMeshGuard = true,
                         StrictMeshMemoryBudget = true,
                         EnableIncrementalGcTuning = true,
-                        IncrementalGcTimeSliceMs = 1.5f
+                        IncrementalGcTimeSliceMs = 1.5f,
+                        MemoryMode = MemoryOptimizationMode.Balanced,
+                        EnableAdaptiveIncrementalGc = false
                     };
 
                 case PerformancePreset.Performance:
@@ -301,7 +321,9 @@ namespace BetterFPS.Domain
                         EnableVramMeshGuard = true,
                         StrictMeshMemoryBudget = true,
                         EnableIncrementalGcTuning = true,
-                        IncrementalGcTimeSliceMs = 1.0f
+                        IncrementalGcTimeSliceMs = 1.0f,
+                        MemoryMode = MemoryOptimizationMode.Balanced,
+                        EnableAdaptiveIncrementalGc = false
                     };
 
                 case PerformancePreset.UltraFps:
@@ -364,7 +386,9 @@ namespace BetterFPS.Domain
                         EnableVramMeshGuard = true,
                         StrictMeshMemoryBudget = true,
                         EnableIncrementalGcTuning = true,
-                        IncrementalGcTimeSliceMs = 0.75f
+                        IncrementalGcTimeSliceMs = 0.75f,
+                        MemoryMode = MemoryOptimizationMode.Balanced,
+                        EnableAdaptiveIncrementalGc = false
                     };
 
                 case PerformancePreset.Target100Fps:
@@ -427,7 +451,9 @@ namespace BetterFPS.Domain
                         EnableVramMeshGuard = true,
                         StrictMeshMemoryBudget = true,
                         EnableIncrementalGcTuning = true,
-                        IncrementalGcTimeSliceMs = 0.75f
+                        IncrementalGcTimeSliceMs = 0.75f,
+                        MemoryMode = MemoryOptimizationMode.Balanced,
+                        EnableAdaptiveIncrementalGc = false
                     };
 
                 case PerformancePreset.HighQuality100Fps:
@@ -489,8 +515,10 @@ namespace BetterFPS.Domain
                         GovernorAllowSimPreferenceSwitch = true,
                         EnableVramMeshGuard = true,
                         StrictMeshMemoryBudget = true,
-                        EnableIncrementalGcTuning = true,
-                        IncrementalGcTimeSliceMs = 1.0f
+                        EnableIncrementalGcTuning = false,
+                        IncrementalGcTimeSliceMs = 3.0f,
+                        MemoryMode = MemoryOptimizationMode.Balanced,
+                        EnableAdaptiveIncrementalGc = false
                     };
 
                 default:
@@ -630,6 +658,744 @@ namespace BetterFPS.Domain
                 return defaultWorkers;
             int floor = Math.Min(4, maxWorkers);
             return MathUtil.Clamp(defaultWorkers - safeReserve, floor, maxWorkers);
+        }
+    }
+
+    /// <summary>
+    /// Assigns throttled vanilla systems across modulo buckets using initial phase offsets
+    /// weighted by static cost (Lite/Standard) or measured EMA cost (Full LPT rebalancing).
+    /// Avoids bucket 0 when specified so auxiliary/UI systems do not collide with Water GPU ticks.
+    /// </summary>
+    public static class WeightedStaggerPlanner
+    {
+        public static int AssignBucket(double[] bucketLoads, double weight, int avoidBucket)
+        {
+            if (bucketLoads == null || bucketLoads.Length == 0)
+                return 0;
+            return AssignBucket(bucketLoads, bucketLoads.Length, weight, avoidBucket);
+        }
+
+        public static int AssignBucket(double[] bucketLoads, int bucketCount, double weight, int avoidBucket)
+        {
+            if (bucketLoads == null || bucketCount <= 0)
+                return 0;
+
+            int len = Math.Min(bucketCount, bucketLoads.Length);
+            if (len == 1)
+            {
+                bucketLoads[0] += Math.Max(0.0, weight);
+                return 0;
+            }
+
+            int bestIdx = -1;
+            double bestLoad = double.MaxValue;
+            for (int i = 0; i < len; i++)
+            {
+                double load = bucketLoads[i];
+                if (bestIdx < 0 || load < bestLoad - 1e-9 || (Math.Abs(load - bestLoad) <= 1e-9 && bestIdx == avoidBucket && i != avoidBucket))
+                {
+                    bestLoad = load;
+                    bestIdx = i;
+                }
+            }
+
+            if (bestIdx < 0)
+                bestIdx = 0;
+            bucketLoads[bestIdx] += Math.Max(0.0, weight);
+            return bestIdx;
+        }
+
+        public static void RebalanceOffsetsInPlace(
+            double[] weights,
+            int count,
+            int stride,
+            int avoidBucket,
+            int[] outOffsets,
+            int[] orderScratch,
+            double[] loadsScratch)
+        {
+            if (count <= 0 || outOffsets == null || weights == null)
+                return;
+
+            if (stride <= 1 || orderScratch == null || loadsScratch == null)
+            {
+                for (int i = 0; i < count; i++) outOffsets[i] = 0;
+                return;
+            }
+
+            int safeStride = Math.Min(stride, loadsScratch.Length);
+            for (int i = 0; i < safeStride; i++) loadsScratch[i] = 0.0;
+            for (int i = 0; i < count; i++) orderScratch[i] = i;
+
+            for (int i = 1; i < count; i++)
+            {
+                int keyIdx = orderScratch[i];
+                double keyW = weights[keyIdx];
+                int j = i - 1;
+                while (j >= 0 && weights[orderScratch[j]] < keyW)
+                {
+                    orderScratch[j + 1] = orderScratch[j];
+                    j--;
+                }
+                orderScratch[j + 1] = keyIdx;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                int item = orderScratch[i];
+                outOffsets[item] = AssignBucket(loadsScratch, safeStride, weights[item], avoidBucket);
+            }
+        }
+
+        public static int[] RebalanceOffsets(double[] weights, int stride, int avoidBucket)
+        {
+            int count = weights != null ? weights.Length : 0;
+            var offsets = new int[count];
+            if (count == 0 || stride <= 1)
+                return offsets;
+
+            var order = new int[count];
+            var loads = new double[stride];
+            RebalanceOffsetsInPlace(weights, count, stride, avoidBucket, offsets, order, loads);
+            return offsets;
+        }
+
+        public static bool ShouldSkip(long invocationIndex, int phaseOffset, int stride)
+        {
+            if (stride <= 1) return false;
+            int normOffset = phaseOffset >= 0 ? (phaseOffset % stride) : 0;
+            return ((invocationIndex + normOffset) % stride) != 0;
+        }
+    }
+
+    public struct GcCollectionDelta
+    {
+        public int Gen0Delta;
+        public int Gen1Delta;
+        public int Gen2Delta;
+        public int EffectiveEvents;
+        public bool AnyOccurred;
+        public bool IsNonGenerational;
+    }
+
+    /// <summary>
+    /// Tracks GC.CollectionCount deltas safely on both generational .NET runtimes
+    /// and Unity Mono's non-generational Boehm collector (which mirrors gen0 into gen1/gen2).
+    /// </summary>
+    public sealed class GcCollectionTracker
+    {
+        private bool _initialized;
+        private int _lastGen0;
+        private int _lastGen1;
+        private int _lastGen2;
+        private int _maxGeneration;
+        private bool _nonGenerationalDetected;
+
+        public bool IsNonGenerational => _nonGenerationalDetected;
+
+        public void Reset()
+        {
+            _initialized = false;
+            _lastGen0 = 0;
+            _lastGen1 = 0;
+            _lastGen2 = 0;
+            _nonGenerationalDetected = false;
+        }
+
+        public GcCollectionDelta Sample()
+        {
+            int maxGen = 0;
+            int g0 = 0;
+            int g1 = 0;
+            int g2 = 0;
+            try
+            {
+                maxGen = GC.MaxGeneration;
+                g0 = GC.CollectionCount(0);
+                if (maxGen >= 1) g1 = GC.CollectionCount(1);
+                if (maxGen >= 2) g2 = GC.CollectionCount(2);
+            }
+            catch
+            {
+                return default(GcCollectionDelta);
+            }
+            return SampleValues(maxGen, g0, g1, g2);
+        }
+
+        public GcCollectionDelta SampleValues(int maxGeneration, int gen0, int gen1, int gen2)
+        {
+            _maxGeneration = maxGeneration;
+            if (!_initialized)
+            {
+                _initialized = true;
+                _lastGen0 = gen0;
+                _lastGen1 = gen1;
+                _lastGen2 = gen2;
+                if (maxGeneration == 0 || (gen0 > 0 && gen0 == gen1 && gen1 == gen2))
+                {
+                    _nonGenerationalDetected = true;
+                }
+                return new GcCollectionDelta { IsNonGenerational = _nonGenerationalDetected };
+            }
+
+            int d0 = gen0 >= _lastGen0 ? gen0 - _lastGen0 : 0;
+            int d1 = gen1 >= _lastGen1 ? gen1 - _lastGen1 : 0;
+            int d2 = gen2 >= _lastGen2 ? gen2 - _lastGen2 : 0;
+
+            _lastGen0 = gen0;
+            _lastGen1 = gen1;
+            _lastGen2 = gen2;
+
+            if (maxGeneration == 0)
+            {
+                _nonGenerationalDetected = true;
+            }
+            else if (gen0 > 0 && gen0 == gen1 && gen1 == gen2 && d0 > 0 && d0 == d1 && d1 == d2)
+            {
+                _nonGenerationalDetected = true;
+            }
+            else if (d0 > d1 || d1 > d2)
+            {
+                _nonGenerationalDetected = false;
+            }
+
+            int effective = _nonGenerationalDetected
+                ? Math.Max(d0, Math.Max(d1, d2))
+                : d0 + d1 + d2;
+
+            return new GcCollectionDelta
+            {
+                Gen0Delta = d0,
+                Gen1Delta = d1,
+                Gen2Delta = d2,
+                EffectiveEvents = effective,
+                AnyOccurred = effective > 0,
+                IsNonGenerational = _nonGenerationalDetected
+            };
+        }
+    }
+
+    public sealed class FrameSpikeRecord
+    {
+        public long FrameNumber;
+        public double ElapsedSec;
+        public float FrameMs;
+        public float CpuMainMs;
+        public float CpuGameMs;
+        public float CpuRenderMs;
+        public float GpuMs;
+        public float RollingMedianMs;
+        public bool IsAbsolute;
+        public bool IsRelative;
+        public bool GcOccurred;
+        public bool GcNonGenerational;
+        public int GcGen0Delta;
+        public int GcGen1Delta;
+        public int GcGen2Delta;
+        public string TopPhaseName;
+        public double TopPhaseMs;
+        public string TopSystemName;
+        public string TopSystemAssembly;
+        public bool TopSystemIsMod;
+        public double TopSystemMs;
+    }
+
+    /// <summary>
+    /// Dual spike detector combining an absolute frame-time threshold (default 33.3 ms)
+    /// and a relative median-based threshold (default max(28 ms, 2.2x rolling median)).
+    /// Zero allocations on normal (non-spike) frames.
+    /// </summary>
+    public sealed class DualSpikeTrackerCore
+    {
+        public const int RecentCapacity = 32;
+        public const int TopCapacity = 15;
+
+        private readonly FrameSpikeRecord[] _recent = new FrameSpikeRecord[RecentCapacity];
+        private readonly List<FrameSpikeRecord> _top = new List<FrameSpikeRecord>(TopCapacity + 1);
+        private int _recentWrite;
+        private int _recentCount;
+
+        public long TotalSpikes { get; private set; }
+        public long AbsoluteSpikes { get; private set; }
+        public long RelativeSpikes { get; private set; }
+        public long GcCorrelatedSpikes { get; private set; }
+
+        public float AbsoluteThresholdMs { get; set; } = 33.3f;
+        public float RelativeFloorMs { get; set; } = 28.0f;
+        public float RelativeMultiplier { get; set; } = 2.2f;
+
+        public void Reset()
+        {
+            Array.Clear(_recent, 0, _recent.Length);
+            _top.Clear();
+            _recentWrite = 0;
+            _recentCount = 0;
+            TotalSpikes = 0;
+            AbsoluteSpikes = 0;
+            RelativeSpikes = 0;
+            GcCorrelatedSpikes = 0;
+        }
+
+        public bool Observe(
+            long frameNumber,
+            double elapsedSec,
+            float frameMs,
+            float cpuMainMs,
+            float cpuGameMs,
+            float cpuRenderMs,
+            float gpuMs,
+            float rollingMedianMs,
+            in GcCollectionDelta gcDelta,
+            string topPhaseName,
+            double topPhaseMs,
+            string topSystemName,
+            string topSystemAssembly,
+            bool topSystemIsMod,
+            double topSystemMs)
+        {
+            if (frameMs <= 0f || float.IsNaN(frameMs) || float.IsInfinity(frameMs))
+                return false;
+
+            bool isAbs = frameMs >= AbsoluteThresholdMs;
+            float relThreshold = rollingMedianMs > 1.0f
+                ? Math.Max(RelativeFloorMs, rollingMedianMs * RelativeMultiplier)
+                : AbsoluteThresholdMs;
+            bool isRel = rollingMedianMs > 1.0f && frameMs >= relThreshold;
+
+            if (!isAbs && !isRel)
+                return false;
+
+            TotalSpikes++;
+            if (isAbs) AbsoluteSpikes++;
+            if (isRel) RelativeSpikes++;
+            if (gcDelta.AnyOccurred) GcCorrelatedSpikes++;
+
+            var rec = new FrameSpikeRecord
+            {
+                FrameNumber = frameNumber,
+                ElapsedSec = elapsedSec,
+                FrameMs = frameMs,
+                CpuMainMs = cpuMainMs,
+                CpuGameMs = cpuGameMs,
+                CpuRenderMs = cpuRenderMs,
+                GpuMs = gpuMs,
+                RollingMedianMs = rollingMedianMs,
+                IsAbsolute = isAbs,
+                IsRelative = isRel,
+                GcOccurred = gcDelta.AnyOccurred,
+                GcNonGenerational = gcDelta.IsNonGenerational,
+                GcGen0Delta = gcDelta.Gen0Delta,
+                GcGen1Delta = gcDelta.Gen1Delta,
+                GcGen2Delta = gcDelta.Gen2Delta,
+                TopPhaseName = topPhaseName ?? string.Empty,
+                TopPhaseMs = topPhaseMs,
+                TopSystemName = topSystemName ?? string.Empty,
+                TopSystemAssembly = topSystemAssembly ?? string.Empty,
+                TopSystemIsMod = topSystemIsMod,
+                TopSystemMs = topSystemMs
+            };
+
+            _recent[_recentWrite] = rec;
+            _recentWrite++;
+            if (_recentWrite >= RecentCapacity) _recentWrite = 0;
+            if (_recentCount < RecentCapacity) _recentCount++;
+
+            if (_top.Count < TopCapacity)
+            {
+                _top.Add(rec);
+                _top.Sort(CompareFrameMsDesc);
+            }
+            else if (rec.FrameMs > _top[_top.Count - 1].FrameMs)
+            {
+                _top[_top.Count - 1] = rec;
+                _top.Sort(CompareFrameMsDesc);
+            }
+
+            return true;
+        }
+
+        public List<FrameSpikeRecord> BuildTopSpikes(int maxCount)
+        {
+            int n = Math.Min(_top.Count, Math.Max(0, maxCount));
+            var result = new List<FrameSpikeRecord>(n);
+            for (int i = 0; i < n; i++) result.Add(_top[i]);
+            return result;
+        }
+
+        public List<FrameSpikeRecord> BuildRecentSpikes(int maxCount)
+        {
+            int n = Math.Min(_recentCount, Math.Max(0, maxCount));
+            var result = new List<FrameSpikeRecord>(n);
+            for (int i = 0; i < n; i++)
+            {
+                int idx = _recentWrite - 1 - i;
+                while (idx < 0) idx += RecentCapacity;
+                if (_recent[idx] != null)
+                    result.Add(_recent[idx]);
+            }
+            return result;
+        }
+
+        public FrameSpikeRecord GetLatestSpike()
+        {
+            if (_recentCount == 0) return null;
+            int idx = _recentWrite - 1;
+            if (idx < 0) idx += RecentCapacity;
+            return _recent[idx];
+        }
+
+        private static int CompareFrameMsDesc(FrameSpikeRecord a, FrameSpikeRecord b)
+        {
+            return b.FrameMs.CompareTo(a.FrameMs);
+        }
+    }
+
+    /// <summary>
+    /// Conservative headroom-based incremental GC budgeter with a P99 regression watchdog.
+    /// Automatically disables itself if P99 worsens by >15% and >+3.0 ms across 3 consecutive 5s windows.
+    /// </summary>
+    public sealed class AdaptiveIncrementalGcCore
+    {
+        private const double WindowSec = 5.0;
+        private const int RegressionLimit = 3;
+
+        private bool _hasBaseline;
+        private float _baselineP99Ms;
+        private double _nextWatchdogSec;
+        private int _regressionWindows;
+        private int _callsInCurrentWindow;
+
+        public bool AutoDisabled { get; private set; }
+        public float BaselineP99Ms => _baselineP99Ms;
+        public long CallsExecuted { get; private set; }
+        public double TotalBudgetMs { get; private set; }
+        public int CallsInCurrentWindow => _callsInCurrentWindow;
+
+        public void Reset()
+        {
+            _hasBaseline = false;
+            _baselineP99Ms = 0f;
+            _nextWatchdogSec = 0.0;
+            _regressionWindows = 0;
+            _callsInCurrentWindow = 0;
+            AutoDisabled = false;
+            CallsExecuted = 0;
+            TotalBudgetMs = 0.0;
+        }
+
+        public float EvaluateBudgetMs(float targetFrameMs, float lastFrameMs, bool isPaused, bool highRamPressure)
+        {
+            if (AutoDisabled)
+                return 0f;
+
+            if (isPaused && highRamPressure)
+                return 2.0f;
+
+            if (targetFrameMs <= 1.0f || lastFrameMs <= 0.0f)
+                return 0f;
+
+            float headroom = targetFrameMs - lastFrameMs;
+            if (headroom < 1.0f) return 0f;
+            if (headroom < 2.0f) return 0.15f;
+            if (headroom < 3.0f) return 0.30f;
+            if (headroom < 5.0f) return 0.50f;
+            return 0.75f;
+        }
+
+        public void RecordExecution(float budgetMs)
+        {
+            if (budgetMs <= 0f) return;
+            CallsExecuted++;
+            _callsInCurrentWindow++;
+            TotalBudgetMs += budgetMs;
+        }
+
+        public bool EvaluateP99Watchdog(float currentP99Ms, double nowSec)
+        {
+            if (AutoDisabled || currentP99Ms <= 0.1f)
+                return false;
+
+            if (!_hasBaseline)
+            {
+                _baselineP99Ms = currentP99Ms;
+                _nextWatchdogSec = nowSec + WindowSec;
+                _hasBaseline = true;
+                _callsInCurrentWindow = 0;
+                return false;
+            }
+
+            if (nowSec < _nextWatchdogSec)
+                return false;
+
+            bool ranInWindow = _callsInCurrentWindow > 0;
+            _callsInCurrentWindow = 0;
+            return EvaluateWindowInternal(currentP99Ms, nowSec, ranInWindow);
+        }
+
+        public bool EvaluateP99Watchdog(float currentP99Ms, double nowSec, bool ranGcRecently)
+        {
+            if (AutoDisabled || currentP99Ms <= 0.1f)
+                return false;
+
+            if (!_hasBaseline)
+            {
+                _baselineP99Ms = currentP99Ms;
+                _nextWatchdogSec = nowSec + WindowSec;
+                _hasBaseline = true;
+                _callsInCurrentWindow = 0;
+                return false;
+            }
+
+            if (nowSec < _nextWatchdogSec)
+                return false;
+
+            _callsInCurrentWindow = 0;
+            return EvaluateWindowInternal(currentP99Ms, nowSec, ranGcRecently);
+        }
+
+        private bool EvaluateWindowInternal(float currentP99Ms, double nowSec, bool ranGcRecently)
+        {
+            _nextWatchdogSec = nowSec + WindowSec;
+            if (!ranGcRecently)
+            {
+                _regressionWindows = Math.Max(0, _regressionWindows - 1);
+                return false;
+            }
+
+            bool worsened = currentP99Ms > _baselineP99Ms * 1.15f && (currentP99Ms - _baselineP99Ms) > 3.0f;
+            if (worsened)
+            {
+                _regressionWindows++;
+                if (_regressionWindows >= RegressionLimit)
+                {
+                    AutoDisabled = true;
+                    return true;
+                }
+            }
+            else
+            {
+                _regressionWindows = Math.Max(0, _regressionWindows - 1);
+                if (currentP99Ms < _baselineP99Ms)
+                {
+                    _baselineP99Ms = currentP99Ms;
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Tracks managed heap footprint, positive allocation rate (MB/s), and GC-correlated frame pauses
+    /// with zero heap allocations.
+    /// </summary>
+    public sealed class ManagedAllocationTracker
+    {
+        private bool _hasSample;
+        private double _lastHeapMb;
+        private double _lastSampleSec;
+
+        public double CurrentHeapMb { get; private set; }
+        public double PeakHeapMb { get; private set; }
+        public double AllocRateMbPerSec { get; private set; }
+        public double TotalPositiveAllocMb { get; private set; }
+        public long GcEventCount { get; private set; }
+        public double GcFrameTotalMs { get; private set; }
+        public double GcFrameMaxMs { get; private set; }
+
+        public void Reset()
+        {
+            _hasSample = false;
+            _lastHeapMb = 0.0;
+            _lastSampleSec = 0.0;
+            CurrentHeapMb = 0.0;
+            PeakHeapMb = 0.0;
+            AllocRateMbPerSec = 0.0;
+            TotalPositiveAllocMb = 0.0;
+            GcEventCount = 0;
+            GcFrameTotalMs = 0.0;
+            GcFrameMaxMs = 0.0;
+        }
+
+        public void SampleHeap(long managedBytes, double nowSec)
+        {
+            if (managedBytes < 0)
+                return;
+
+            double heapMb = managedBytes / (1024.0 * 1024.0);
+            CurrentHeapMb = heapMb;
+            if (heapMb > PeakHeapMb)
+                PeakHeapMb = heapMb;
+
+            if (!_hasSample)
+            {
+                _hasSample = true;
+                _lastHeapMb = heapMb;
+                _lastSampleSec = nowSec;
+                return;
+            }
+
+            double dt = nowSec - _lastSampleSec;
+            if (dt < 0.1)
+                return;
+
+            double deltaMb = heapMb - _lastHeapMb;
+            if (deltaMb > 0.0)
+            {
+                TotalPositiveAllocMb += deltaMb;
+                double instRate = deltaMb / dt;
+                AllocRateMbPerSec = AllocRateMbPerSec > 0.0
+                    ? (AllocRateMbPerSec * 0.65) + (instRate * 0.35)
+                    : instRate;
+            }
+            else
+            {
+                // Heap dropped due to GC sweep: decay rate gently instead of going negative.
+                AllocRateMbPerSec *= 0.85;
+            }
+
+            _lastHeapMb = heapMb;
+            _lastSampleSec = nowSec;
+        }
+
+        public void RecordGcFrame(int effectiveEvents, double frameMs)
+        {
+            if (effectiveEvents <= 0)
+                return;
+
+            GcEventCount += effectiveEvents;
+            if (frameMs > 0.0 && !double.IsNaN(frameMs) && !double.IsInfinity(frameMs))
+            {
+                GcFrameTotalMs += frameMs;
+                if (frameMs > GcFrameMaxMs)
+                    GcFrameMaxMs = frameMs;
+            }
+        }
+    }
+
+    public struct RamTuningDecision
+    {
+        public int TargetVtCpuCacheMb;
+        public bool DiscardUnusedMips;
+        public int AsyncUploadTimeSlice;
+        public bool AsyncUploadPersistentBuffer;
+        public int AsyncUploadBufferSize;
+        public bool ClearUiImageCache;
+    }
+
+    /// <summary>
+    /// Three-tier RAM optimization policy (Performance / Balanced / LowMemory).
+    /// Strictly shrink-only for VT CPU cache (never increases beyond the game's original value)
+    /// and never calls EmptyWorkingSet.
+    /// </summary>
+    public static class RamPressurePolicy
+    {
+        public const double UiCacheCooldownSec = 180.0;
+        public const int MinValidVtCpuCacheMb = 16;
+        public const int MaxValidVtCpuCacheMb = 4096;
+        public const double UiCacheMinElapsedAfterLoadSec = 30.0;
+
+        public static int ComputeTargetVtCpuCacheMb(int origMb, MemoryOptimizationMode mode, double ramRatio)
+        {
+            if (origMb < MinValidVtCpuCacheMb || origMb > MaxValidVtCpuCacheMb)
+                return 0;
+            if (origMb <= 64)
+                return origMb;
+
+            switch (mode)
+            {
+                case MemoryOptimizationMode.Performance:
+                    return origMb;
+
+                case MemoryOptimizationMode.Balanced:
+                    return (origMb > 128 && ramRatio >= 0.85)
+                        ? Math.Max(64, origMb / 2)
+                        : origMb;
+
+                case MemoryOptimizationMode.LowMemory:
+                    return ramRatio >= 0.85
+                        ? 64
+                        : Math.Max(64, origMb / 2);
+
+                default:
+                    return origMb;
+            }
+        }
+
+        public static bool ShouldClearUiImageCache(
+            MemoryOptimizationMode mode,
+            double ramRatio,
+            bool isPaused,
+            double elapsedSinceLoadSec,
+            double nowSec,
+            double lastClearSec)
+        {
+            if (mode == MemoryOptimizationMode.Performance || !isPaused)
+                return false;
+
+            if (elapsedSinceLoadSec < UiCacheMinElapsedAfterLoadSec)
+                return false;
+
+            if ((nowSec - lastClearSec) < UiCacheCooldownSec)
+                return false;
+
+            return ramRatio >= 0.88;
+        }
+
+        public static RamTuningDecision Evaluate(
+            MemoryOptimizationMode mode,
+            double ramUsedMb,
+            double ramTotalMb,
+            int origVtCpuCacheMb,
+            int origUploadTimeSlice,
+            bool origPersistentBuffer,
+            int origUploadBufferSize,
+            bool isPaused,
+            double elapsedSinceLoadSec,
+            double nowSec,
+            double lastUiClearSec)
+        {
+            double ratio = ramTotalMb > 0.0 ? MathUtil.Clamp(ramUsedMb / ramTotalMb, 0.0, 1.0) : 0.0;
+            int safeOrigSlice = origUploadTimeSlice > 0 ? origUploadTimeSlice : 2;
+            int safeOrigBuf = origUploadBufferSize > 0 ? origUploadBufferSize : 16;
+
+            int targetSlice;
+            bool targetPersist;
+            int targetBuf;
+            bool discardMips;
+
+            switch (mode)
+            {
+                case MemoryOptimizationMode.Performance:
+                    targetSlice = safeOrigSlice;
+                    targetPersist = origPersistentBuffer;
+                    targetBuf = safeOrigBuf;
+                    discardMips = false;
+                    break;
+
+                case MemoryOptimizationMode.LowMemory:
+                    targetSlice = Math.Max(1, Math.Min(safeOrigSlice, 2));
+                    targetPersist = false;
+                    targetBuf = MathUtil.Clamp(Math.Min(safeOrigBuf, 32), Math.Min(16, safeOrigBuf), Math.Max(16, safeOrigBuf));
+                    discardMips = true;
+                    break;
+
+                default: // Balanced (24GB recommended): never discard unused mips to avoid 90% RAM reload stutter
+                    targetSlice = Math.Max(1, Math.Min(safeOrigSlice, 2));
+                    targetPersist = origPersistentBuffer;
+                    targetBuf = Math.Min(safeOrigBuf, 64);
+                    discardMips = false;
+                    break;
+            }
+
+            return new RamTuningDecision
+            {
+                TargetVtCpuCacheMb = ComputeTargetVtCpuCacheMb(origVtCpuCacheMb, mode, ratio),
+                DiscardUnusedMips = discardMips,
+                AsyncUploadTimeSlice = targetSlice,
+                AsyncUploadPersistentBuffer = targetPersist,
+                AsyncUploadBufferSize = targetBuf,
+                ClearUiImageCache = ShouldClearUiImageCache(mode, ratio, isPaused, elapsedSinceLoadSec, nowSec, lastUiClearSec)
+            };
         }
     }
 
@@ -1139,8 +1905,12 @@ namespace BetterFPS.Domain
             public int SpikeCount;
         }
 
+        private const int MaxIndexedPhases = 128;
+
         private readonly object _sync = new object();
         private readonly List<Slot> _slots = new List<Slot>(256);
+        private readonly Slot[] _indexedPhaseSlots = new Slot[MaxIndexedPhases];
+        private int _maxIndexedPhase = -1;
         private readonly double[] _sortBuffer = new double[SampleCapacity];
         private int _totalSpikes;
 
@@ -1322,6 +2092,84 @@ namespace BetterFPS.Domain
             }
         }
 
+        private readonly Dictionary<string, Slot> _phaseSlots = new Dictionary<string, Slot>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Lock-free, zero-allocation hot path for Standard/Full phase timing keyed by enum integer ID.
+        /// </summary>
+        public void RecordPhaseById(int phaseId, string phaseName, double durationMs)
+        {
+            if (phaseId < 0 || phaseId >= MaxIndexedPhases || durationMs < 0.0 || double.IsNaN(durationMs) || double.IsInfinity(durationMs))
+                return;
+
+            Slot slot = _indexedPhaseSlots[phaseId];
+            if (slot == null)
+            {
+                lock (_sync)
+                {
+                    slot = _indexedPhaseSlots[phaseId];
+                    if (slot == null)
+                    {
+                        string safeName = string.IsNullOrEmpty(phaseName) ? ("Phase_" + phaseId) : phaseName;
+                        slot = new Slot
+                        {
+                            FullTypeName = safeName,
+                            ShortName = safeName,
+                            AssemblyName = "Game",
+                            PhaseName = safeName,
+                            IsModSystem = false
+                        };
+                        _indexedPhaseSlots[phaseId] = slot;
+                        if (phaseId > _maxIndexedPhase)
+                            _maxIndexedPhase = phaseId;
+                    }
+                }
+            }
+
+            int idx = slot.WriteIndex;
+            slot.Samples[idx] = durationMs;
+            idx++;
+            if (idx >= SampleCapacity)
+                idx = 0;
+            slot.WriteIndex = idx;
+            if (slot.Count < SampleCapacity)
+                slot.Count++;
+            slot.LastMs = durationMs;
+            if (durationMs > slot.MaxMs)
+                slot.MaxMs = durationMs;
+        }
+
+        public void RecordPhaseOnly(string phaseName, double durationMs)
+        {
+            if (string.IsNullOrEmpty(phaseName) || durationMs < 0.0 || double.IsNaN(durationMs) || double.IsInfinity(durationMs))
+                return;
+
+            lock (_sync)
+            {
+                if (!_phaseSlots.TryGetValue(phaseName, out Slot slot))
+                {
+                    slot = new Slot
+                    {
+                        FullTypeName = phaseName,
+                        ShortName = phaseName,
+                        AssemblyName = "Game",
+                        PhaseName = phaseName,
+                        IsModSystem = false
+                    };
+                    _phaseSlots[phaseName] = slot;
+                }
+                slot.Samples[slot.WriteIndex] = durationMs;
+                slot.WriteIndex++;
+                if (slot.WriteIndex >= SampleCapacity)
+                    slot.WriteIndex = 0;
+                if (slot.Count < SampleCapacity)
+                    slot.Count++;
+                slot.LastMs = durationMs;
+                if (durationMs > slot.MaxMs)
+                    slot.MaxMs = durationMs;
+            }
+        }
+
         public void Record(int keyIndex, double durationMs, double spikeThresholdMs)
         {
             if (durationMs < 0.0 || double.IsNaN(durationMs) || double.IsInfinity(durationMs))
@@ -1359,6 +2207,27 @@ namespace BetterFPS.Domain
                 for (int i = 0; i < _slots.Count; i++)
                 {
                     Slot slot = _slots[i];
+                    Array.Clear(slot.Samples, 0, slot.Samples.Length);
+                    slot.WriteIndex = 0;
+                    slot.Count = 0;
+                    slot.MaxMs = 0.0;
+                    slot.LastMs = 0.0;
+                    slot.SpikeCount = 0;
+                }
+                for (int i = 0; i <= _maxIndexedPhase; i++)
+                {
+                    Slot slot = _indexedPhaseSlots[i];
+                    if (slot == null) continue;
+                    Array.Clear(slot.Samples, 0, slot.Samples.Length);
+                    slot.WriteIndex = 0;
+                    slot.Count = 0;
+                    slot.MaxMs = 0.0;
+                    slot.LastMs = 0.0;
+                    slot.SpikeCount = 0;
+                }
+                foreach (var kv in _phaseSlots)
+                {
+                    Slot slot = kv.Value;
                     Array.Clear(slot.Samples, 0, slot.Samples.Length);
                     slot.WriteIndex = 0;
                     slot.Count = 0;
@@ -1455,6 +2324,42 @@ namespace BetterFPS.Domain
                 if (maxLoad > 0 && loadSystems.Count > maxLoad)
                     loadSystems.RemoveRange(maxLoad, loadSystems.Count - maxLoad);
 
+                if (phaseMap.Count == 0)
+                {
+                    for (int i = 0; i <= _maxIndexedPhase; i++)
+                    {
+                        Slot ps = _indexedPhaseSlots[i];
+                        if (ps == null || ps.Count == 0) continue;
+                        double psum = 0.0;
+                        for (int s = 0; s < ps.Count; s++) psum += ps.Samples[s];
+                        double pavg = psum / ps.Count;
+                        var pTarget = IsLoadPhase(ps.PhaseName) ? loadPhaseMap : phaseMap;
+                        pTarget[ps.PhaseName] = new PhaseProfileSummary
+                        {
+                            PhaseName = ps.PhaseName,
+                            TotalAvgMs = pavg,
+                            SystemCount = 0
+                        };
+                    }
+
+                    foreach (var kv in _phaseSlots)
+                    {
+                        Slot ps = kv.Value;
+                        if (ps.Count == 0) continue;
+                        var pTarget = IsLoadPhase(ps.PhaseName) ? loadPhaseMap : phaseMap;
+                        if (pTarget.ContainsKey(ps.PhaseName)) continue;
+                        double psum = 0.0;
+                        for (int s = 0; s < ps.Count; s++) psum += ps.Samples[s];
+                        double pavg = psum / ps.Count;
+                        pTarget[ps.PhaseName] = new PhaseProfileSummary
+                        {
+                            PhaseName = ps.PhaseName,
+                            TotalAvgMs = pavg,
+                            SystemCount = 0
+                        };
+                    }
+                }
+
                 var phases = new List<PhaseProfileSummary>(phaseMap.Values);
                 phases.Sort(ComparePhaseDesc);
                 var loadPhases = new List<PhaseProfileSummary>(loadPhaseMap.Values);
@@ -1491,6 +2396,8 @@ namespace BetterFPS.Domain
         public int SampleCount;
         public float AvgFps;
         public float OnePercentLowFps;
+        public float MedianFrameMs;
+        public float P99FrameMs;
         public float AvgCpuMainMs;
         public float AvgCpuGameMs;
         public float AvgCpuRenderMs;
@@ -1518,6 +2425,7 @@ namespace BetterFPS.Domain
         public static TryReduceFrameStatsDelegate NativeReducer;
 
         private const int Capacity = 240;
+        private const double SortIntervalSec = 0.25;
 
         private readonly float[] _cpuMain = new float[Capacity];
         private readonly float[] _cpuGame = new float[Capacity];
@@ -1526,15 +2434,41 @@ namespace BetterFPS.Domain
         private readonly float[] _frameDelta = new float[Capacity];
         private readonly float[] _sortBuffer = new float[Capacity];
 
+        private double _sumMain;
+        private double _sumGame;
+        private double _sumRender;
+        private double _sumGpu;
+        private double _sumDelta;
+        private int _gpuBoundCount;
+
+        private double _lastSortTimeSec = -10.0;
+        private float _cachedMedianMs;
+        private float _cachedP99Ms;
+        private int _sortCountSinceReset;
+
         private int _writeIndex;
         private int _count;
         private int _totalSpikes;
+
+        public float CachedMedianFrameMs => _cachedMedianMs;
+        public float CachedP99FrameMs => _cachedP99Ms;
+        public int SortCount => _sortCountSinceReset;
 
         public void Reset()
         {
             _writeIndex = 0;
             _count = 0;
             _totalSpikes = 0;
+            _sumMain = 0.0;
+            _sumGame = 0.0;
+            _sumRender = 0.0;
+            _sumGpu = 0.0;
+            _sumDelta = 0.0;
+            _gpuBoundCount = 0;
+            _lastSortTimeSec = -10.0;
+            _cachedMedianMs = 0f;
+            _cachedP99Ms = 0f;
+            _sortCountSinceReset = 0;
         }
 
         public void Push(float cpuMainMs, float cpuGameMs, float cpuRenderMs, float gpuMs, float deltaMs)
@@ -1542,11 +2476,35 @@ namespace BetterFPS.Domain
             if (deltaMs <= 0f || float.IsNaN(deltaMs) || float.IsInfinity(deltaMs))
                 return;
 
-            _cpuMain[_writeIndex] = Math.Max(0f, cpuMainMs);
-            _cpuGame[_writeIndex] = Math.Max(0f, cpuGameMs);
-            _cpuRender[_writeIndex] = Math.Max(0f, cpuRenderMs);
-            _gpu[_writeIndex] = Math.Max(0f, gpuMs);
+            float safeMain = Math.Max(0f, cpuMainMs);
+            float safeGame = Math.Max(0f, cpuGameMs);
+            float safeRender = Math.Max(0f, cpuRenderMs);
+            float safeGpu = Math.Max(0f, gpuMs);
+
+            if (_count == Capacity)
+            {
+                _sumMain -= _cpuMain[_writeIndex];
+                _sumGame -= _cpuGame[_writeIndex];
+                _sumRender -= _cpuRender[_writeIndex];
+                _sumGpu -= _gpu[_writeIndex];
+                _sumDelta -= _frameDelta[_writeIndex];
+                if (_gpu[_writeIndex] > _cpuMain[_writeIndex])
+                    _gpuBoundCount--;
+            }
+
+            _cpuMain[_writeIndex] = safeMain;
+            _cpuGame[_writeIndex] = safeGame;
+            _cpuRender[_writeIndex] = safeRender;
+            _gpu[_writeIndex] = safeGpu;
             _frameDelta[_writeIndex] = deltaMs;
+
+            _sumMain += safeMain;
+            _sumGame += safeGame;
+            _sumRender += safeRender;
+            _sumGpu += safeGpu;
+            _sumDelta += deltaMs;
+            if (safeGpu > safeMain)
+                _gpuBoundCount++;
 
             _writeIndex++;
             if (_writeIndex >= Capacity)
@@ -1560,60 +2518,76 @@ namespace BetterFPS.Domain
 
         public FrameStatsSummary GetSummary()
         {
+            return GetSummary(0.0, true);
+        }
+
+        public FrameStatsSummary GetSummary(double nowSec, bool forceSort)
+        {
             if (_count == 0)
             {
                 return default(FrameStatsSummary);
             }
 
-            double sumMain = 0.0;
-            double sumGame = 0.0;
-            double sumRender = 0.0;
-            double sumGpu = 0.0;
-            double sumDelta = 0.0;
-            int gpuBound = 0;
+            bool needSort = forceSort || _cachedP99Ms <= 0f || (nowSec - _lastSortTimeSec) >= SortIntervalSec;
+            double sumMain = _sumMain;
+            double sumGame = _sumGame;
+            double sumRender = _sumRender;
+            double sumGpu = _sumGpu;
+            double sumDelta = _sumDelta;
+            int gpuBound = _gpuBoundCount;
 
-            TryReduceFrameStatsDelegate reducer = NativeReducer;
-            if (reducer != null && _count >= 16 &&
-                reducer(_cpuMain, _cpuGame, _cpuRender, _gpu, _frameDelta, _count,
-                    out float nMain, out float nGame, out float nRender, out float nGpu, out float nDelta, out int nGpuBound))
+            if (needSort)
             {
-                sumMain = nMain;
-                sumGame = nGame;
-                sumRender = nRender;
-                sumGpu = nGpu;
-                sumDelta = nDelta;
-                gpuBound = nGpuBound;
-                Array.Copy(_frameDelta, 0, _sortBuffer, 0, _count);
-            }
-            else
-            {
-                for (int i = 0; i < _count; i++)
+                TryReduceFrameStatsDelegate reducer = NativeReducer;
+                if (reducer != null && _count >= 16 &&
+                    reducer(_cpuMain, _cpuGame, _cpuRender, _gpu, _frameDelta, _count,
+                        out float nMain, out float nGame, out float nRender, out float nGpu, out float nDelta, out int nGpuBound))
                 {
-                    sumMain += _cpuMain[i];
-                    sumGame += _cpuGame[i];
-                    sumRender += _cpuRender[i];
-                    sumGpu += _gpu[i];
-                    sumDelta += _frameDelta[i];
-                    _sortBuffer[i] = _frameDelta[i];
-
-                    if (_gpu[i] > _cpuMain[i])
-                        gpuBound++;
+                    sumMain = nMain;
+                    sumGame = nGame;
+                    sumRender = nRender;
+                    sumGpu = nGpu;
+                    sumDelta = nDelta;
+                    gpuBound = nGpuBound;
+                    _sumMain = nMain;
+                    _sumGame = nGame;
+                    _sumRender = nRender;
+                    _sumGpu = nGpu;
+                    _sumDelta = nDelta;
+                    _gpuBoundCount = nGpuBound;
                 }
+
+                Array.Copy(_frameDelta, 0, _sortBuffer, 0, _count);
+                Array.Sort(_sortBuffer, 0, _count);
+
+                int p50Idx = _count / 2;
+                int p99Idx = (int)Math.Floor(_count * 0.99);
+                if (p99Idx < 0) p99Idx = 0;
+                if (p99Idx >= _count) p99Idx = _count - 1;
+
+                _cachedMedianMs = _sortBuffer[p50Idx];
+                _cachedP99Ms = _sortBuffer[p99Idx];
+                _lastSortTimeSec = nowSec;
+                _sortCountSinceReset++;
             }
 
-            Array.Sort(_sortBuffer, 0, _count);
-            int p99Idx = (int)Math.Floor(_count * 0.99);
-            if (p99Idx < 0) p99Idx = 0;
-            if (p99Idx >= _count) p99Idx = _count - 1;
+            if (sumDelta < 0.0) sumDelta = 0.0;
+            if (sumMain < 0.0) sumMain = 0.0;
+            if (sumGame < 0.0) sumGame = 0.0;
+            if (sumRender < 0.0) sumRender = 0.0;
+            if (sumGpu < 0.0) sumGpu = 0.0;
+            if (gpuBound < 0) gpuBound = 0;
 
             float avgDelta = (float)(sumDelta / _count);
-            float p99Delta = _sortBuffer[p99Idx];
+            float p99Delta = _cachedP99Ms > 0.001f ? _cachedP99Ms : avgDelta;
 
             return new FrameStatsSummary
             {
                 SampleCount = _count,
                 AvgFps = avgDelta > 0.001f ? 1000f / avgDelta : 0f,
                 OnePercentLowFps = p99Delta > 0.001f ? 1000f / p99Delta : 0f,
+                MedianFrameMs = _cachedMedianMs,
+                P99FrameMs = p99Delta,
                 AvgCpuMainMs = (float)(sumMain / _count),
                 AvgCpuGameMs = (float)(sumGame / _count),
                 AvgCpuRenderMs = (float)(sumRender / _count),

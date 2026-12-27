@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using BetterFPS.Domain;
 using BetterFPS.Infrastructure;
@@ -26,6 +27,34 @@ namespace BetterFPS.Systems
         private readonly FrameStatsRingBuffer _frameStats = new FrameStatsRingBuffer();
         private readonly AdaptiveFpsGovernorCore _governor = new AdaptiveFpsGovernorCore();
         private readonly MemoryGuardCore _memoryGuard = new MemoryGuardCore();
+        private readonly GcCollectionTracker _gcTracker = new GcCollectionTracker();
+        private readonly ManagedAllocationTracker _allocTracker = new ManagedAllocationTracker();
+        private readonly DualSpikeTrackerCore _spikeTracker = new DualSpikeTrackerCore();
+        private readonly AdaptiveIncrementalGcCore _adaptiveGc = new AdaptiveIncrementalGcCore();
+
+        private long _frameNumber;
+        private double _gameplayStartSec;
+        private double _nextMemoryCheckSec;
+        private bool _wasInActiveGameplay;
+
+        // Saved original Unity VT / AsyncUpload / Mipmap settings for clean restore
+        private bool _hasSavedRamSettings;
+        private int _origVtProcCpuCacheMb;
+        private int _appliedVtProcCpuCacheMb;
+        private int _origUploadTimeSlice;
+        private bool _origUploadPersistent;
+        private int _origUploadBufferSize;
+        private int _appliedUploadTimeSlice;
+        private bool _appliedUploadPersistent;
+        private int _appliedUploadBufferSize;
+        private bool _origDiscardUnusedMips;
+        private bool _appliedDiscardUnusedMips;
+
+        // UI image cache cleanup cooldown & delayed reclaimed-RAM measurement
+        private double _lastUiCacheClearSec = -1000.0;
+        private bool _pendingUiReclaimMeasure;
+        private double _uiReclaimMeasureAtSec;
+        private double _uiReclaimBeforeProcMb;
 
         private bool _hasSavedSimPref;
         private SimulationSystem.PerformancePreference _origSimPref;
@@ -47,9 +76,6 @@ namespace BetterFPS.Systems
         private int _appliedJobWorkers;
         private bool _jobWorkersModified;
 
-        private double _nextMemoryCheckSec;
-        private bool _wasInActiveGameplay;
-
         public void Initialize(BetterFpsSettings settings)
         {
             _settings = settings;
@@ -62,12 +88,30 @@ namespace BetterFPS.Systems
             _frameStats.Reset();
             _governor.Reset();
             _memoryGuard.Reset();
+            _gcTracker.Reset();
+            _allocTracker.Reset();
+            _spikeTracker.Reset();
+            _adaptiveGc.Reset();
+            _frameNumber = 0;
             SystemProfilerService.Reset();
             BetterFpsRuntimeState.WaterGpuSkippedCount = 0;
             BetterFpsRuntimeState.SimTicksSkippedCount = 0;
             BetterFpsRuntimeState.LateGameSimSkippedCount = 0;
             BetterFpsRuntimeState.AuxRenderSkippedCount = 0;
             BetterFpsRuntimeState.VanillaUiSkippedCount = 0;
+            BetterFpsRuntimeState.DualTotalSpikes = 0;
+            BetterFpsRuntimeState.DualAbsSpikes = 0;
+            BetterFpsRuntimeState.DualRelSpikes = 0;
+            BetterFpsRuntimeState.DualGcCorrelatedSpikes = 0;
+            BetterFpsRuntimeState.AdaptiveGcCalls = 0;
+            BetterFpsRuntimeState.AdaptiveGcTotalBudgetMs = 0.0;
+            BetterFpsRuntimeState.AdaptiveGcActualExecMs = 0.0;
+            BetterFpsRuntimeState.AdaptiveGcAutoDisabled = false;
+            BetterFpsRuntimeState.ManagedTotalAllocMb = 0.0;
+            BetterFpsRuntimeState.GcEventTotalCount = 0;
+            BetterFpsRuntimeState.GcSpikeTotalFrameMs = 0.0;
+            BetterFpsRuntimeState.GcSpikeMaxFrameMs = 0.0;
+            BetterFpsRuntimeState.LastSpikeSummary = string.Empty;
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2KernelCallsCount, 0);
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2CellsProcessedCount, 0);
             System.Threading.Interlocked.Exchange(ref BetterFpsRuntimeState.Avx2TotalKernelTicks, 0);
@@ -76,12 +120,17 @@ namespace BetterFPS.Systems
             BetterFpsRuntimeState.LastActionMessage = "Stats reset";
         }
 
+        public List<FrameSpikeRecord> GetTopSpikes(int maxCount)
+        {
+            return _spikeTracker.BuildTopSpikes(maxCount);
+        }
+
         public string ExportCurrentReport()
         {
             try
             {
                 string logsDir = Path.Combine(Application.persistentDataPath, "Logs");
-                FrameStatsSummary frameSummary = _frameStats.GetSummary();
+                FrameStatsSummary frameSummary = _frameStats.GetSummary(UnityEngine.Time.realtimeSinceStartupAsDouble, true);
                 BottleneckKind effectiveBottleneck = BetterFpsRuntimeState.CurrentBottleneck;
                 if (effectiveBottleneck == BottleneckKind.None && frameSummary.SampleCount > 0)
                 {
@@ -142,7 +191,36 @@ namespace BetterFPS.Systems
                     BetterFpsRuntimeState.VanillaUiSkippedCount,
                     BetterFpsRuntimeState.ActiveJobWorkerCount,
                     BetterFpsRuntimeState.DefaultJobWorkerCount,
-                    BetterFpsRuntimeState.JobWorkerReserveThreads);
+                    BetterFpsRuntimeState.JobWorkerReserveThreads,
+                    _spikeTracker.BuildTopSpikes(15),
+                    _spikeTracker.TotalSpikes,
+                    _spikeTracker.AbsoluteSpikes,
+                    _spikeTracker.RelativeSpikes,
+                    _spikeTracker.GcCorrelatedSpikes,
+                    _gcTracker.IsNonGenerational,
+                    BetterFpsRuntimeState.ActiveProfilerMode.ToString(),
+                    BetterFpsRuntimeState.ActiveMemoryMode.ToString(),
+                    _adaptiveGc.CallsExecuted,
+                    _adaptiveGc.TotalBudgetMs,
+                    _adaptiveGc.AutoDisabled,
+                    BetterFpsRuntimeState.VtCpuCacheOrigMb,
+                    BetterFpsRuntimeState.VtCpuCacheAppliedMb,
+                    BetterFpsRuntimeState.AsyncUploadTimeSliceOrig,
+                    BetterFpsRuntimeState.AsyncUploadTimeSliceApplied,
+                    BetterFpsRuntimeState.AsyncUploadPersistentApplied,
+                    BetterFpsRuntimeState.DiscardUnusedMipsApplied,
+                    BetterFpsRuntimeState.UiCacheCleanCount,
+                    BetterFpsRuntimeState.UiCacheReclaimedMb,
+                    BetterFpsRuntimeState.ActualGcSliceMs,
+                    BetterFpsRuntimeState.OrigGcSliceMs,
+                    BetterFpsRuntimeState.IncrementalGcTuningEnabled,
+                    BetterFpsRuntimeState.GcEventTotalCount,
+                    BetterFpsRuntimeState.GcSpikeTotalFrameMs,
+                    BetterFpsRuntimeState.GcSpikeMaxFrameMs,
+                    BetterFpsRuntimeState.ManagedHeapMb,
+                    BetterFpsRuntimeState.ManagedPeakHeapMb,
+                    BetterFpsRuntimeState.ManagedAllocRateMbPerSec,
+                    BetterFpsRuntimeState.AdaptiveGcActualExecMs);
 
                 BetterFpsRuntimeState.LastExportedReportPath = path;
                 BetterFpsRuntimeState.LastActionMessage = "Exported: " + Path.GetFileName(path);
@@ -268,24 +346,106 @@ namespace BetterFPS.Systems
             bool inGame = GameManager.instance != null && GameManager.instance.gameMode == GameMode.Game;
             bool isLoading = GameManager.instance != null && GameManager.instance.isGameLoading;
             bool activeGameplay = inGame && !isLoading;
+            double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
             if (activeGameplay && !_wasInActiveGameplay)
             {
                 ResetStats();
+                _gameplayStartSec = now;
                 ModDiagnostics.Info("Auto-reset profiler stats after save load.");
             }
             _wasInActiveGameplay = activeGameplay;
+
+            _frameNumber++;
+            GcCollectionDelta gcDelta = _gcTracker.Sample();
+            BetterFpsRuntimeState.GcNonGenerational = gcDelta.IsNonGenerational;
+            SystemProfilerService.ConsumeFrameWorst(
+                out string worstPhase, out double worstPhaseMs,
+                out string worstSys, out string worstSysAsm, out bool worstSysIsMod, out double worstSysMs);
 
             SampleFrameTiming(out float cpuMainMs, out float cpuGameMs, out float cpuRenderMs, out float gpuMs, out float deltaMs);
 
             _frameStats.Push(cpuMainMs, cpuGameMs, cpuRenderMs, gpuMs, deltaMs);
             BetterFpsRuntimeState.LatestCpuMainMs = cpuMainMs;
-            FrameStatsSummary summary = _frameStats.GetSummary();
+            FrameStatsSummary summary = _frameStats.GetSummary(now, false);
             BetterFpsRuntimeState.LatestFrameSummary = summary;
+            BetterFpsRuntimeState.RollingMedianFrameMs = summary.MedianFrameMs;
+            BetterFpsRuntimeState.RollingP99FrameMs = summary.P99FrameMs;
+
+            if (activeGameplay && (now - _gameplayStartSec) >= 3.0)
+            {
+                if (gcDelta.AnyOccurred)
+                {
+                    _allocTracker.RecordGcFrame(gcDelta.EffectiveEvents, deltaMs);
+                    BetterFpsRuntimeState.GcEventTotalCount = _allocTracker.GcEventCount;
+                    BetterFpsRuntimeState.GcSpikeTotalFrameMs = _allocTracker.GcFrameTotalMs;
+                    BetterFpsRuntimeState.GcSpikeMaxFrameMs = _allocTracker.GcFrameMaxMs;
+                }
+
+                // Use 0-lag Time.unscaledDeltaTime * 1000 so GC deltas & worst Phase/System align on the exact same frame.
+                float effFrameMs = deltaMs;
+                if (_spikeTracker.Observe(
+                    _frameNumber, now - _gameplayStartSec, effFrameMs,
+                    cpuMainMs, cpuGameMs, cpuRenderMs, gpuMs,
+                    summary.MedianFrameMs, in gcDelta,
+                    worstPhase, worstPhaseMs, worstSys, worstSysAsm, worstSysIsMod, worstSysMs))
+                {
+                    BetterFpsRuntimeState.DualTotalSpikes = _spikeTracker.TotalSpikes;
+                    BetterFpsRuntimeState.DualAbsSpikes = _spikeTracker.AbsoluteSpikes;
+                    BetterFpsRuntimeState.DualRelSpikes = _spikeTracker.RelativeSpikes;
+                    BetterFpsRuntimeState.DualGcCorrelatedSpikes = _spikeTracker.GcCorrelatedSpikes;
+                    string gcTag = gcDelta.AnyOccurred ? " GC" : string.Empty;
+                    string who = !string.IsNullOrEmpty(worstSys) ? worstSys : worstPhase;
+                    BetterFpsRuntimeState.LastSpikeSummary = string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        "{0:F1}ms ({1}{2})", effFrameMs, string.IsNullOrEmpty(who) ? "?" : who, gcTag);
+                }
+            }
 
             if (!_settings.EnableMod)
             {
                 RestoreSimulationAndMemoryState();
                 return;
+            }
+
+            // Periodically rebalance staggered offsets in Full mode based on measured EMA costs
+            SystemProfilerService.MaybeRebalanceWeightedOffsets(now);
+
+            // Conservative adaptive incremental GC on spare-headroom frames (auto-disables if P99 regresses)
+            if (activeGameplay && _settings.EnableAdaptiveIncrementalGc)
+            {
+                bool isPaused = _simulationSystem != null && _simulationSystem.selectedSpeed <= 0.0001f;
+                float targetMs = 1000f / MathUtil.Clamp(_settings.TargetFps, 30f, 240f);
+                bool highRam = BetterFpsRuntimeState.RamTotalMb > 0.0 &&
+                    (BetterFpsRuntimeState.RamUsedMb / BetterFpsRuntimeState.RamTotalMb) >= 0.85;
+                float budgetMs = _adaptiveGc.EvaluateBudgetMs(targetMs, Math.Max(cpuMainMs, gpuMs), isPaused, highRam);
+                if (budgetMs > 0f)
+                {
+                    try
+                    {
+                        if (GarbageCollector.isIncremental)
+                        {
+                            ulong budgetNs = (ulong)Math.Round(budgetMs * 1_000_000.0);
+                            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            GarbageCollector.CollectIncremental(budgetNs);
+                            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            double execMs = (t1 - t0) * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                            BetterFpsRuntimeState.AdaptiveGcActualExecMs += Math.Max(0.0, execMs);
+                            _adaptiveGc.RecordExecution(budgetMs);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                bool tripped = _adaptiveGc.EvaluateP99Watchdog(summary.P99FrameMs, now);
+                if (tripped)
+                {
+                    ModDiagnostics.Warn("Adaptive incremental GC auto-disabled after P99 regression detected.");
+                }
+                BetterFpsRuntimeState.AdaptiveGcCalls = _adaptiveGc.CallsExecuted;
+                BetterFpsRuntimeState.AdaptiveGcTotalBudgetMs = _adaptiveGc.TotalBudgetMs;
+                BetterFpsRuntimeState.AdaptiveGcAutoDisabled = _adaptiveGc.AutoDisabled;
             }
 
             // Governor step
@@ -328,11 +488,10 @@ namespace BetterFPS.Systems
             ApplySimulationPreference(govActive && _settings.GovernorAllowSimPreferenceSwitch && output.RequestFrameRateSimPreference);
 
             // Memory & GC guard (2 Hz)
-            double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
             if (now >= _nextMemoryCheckSec)
             {
                 _nextMemoryCheckSec = now + 0.5;
-                UpdateMemoryAndGcGuard(now);
+                UpdateMemoryAndGcGuard(now, activeGameplay);
             }
         }
 
@@ -449,7 +608,7 @@ namespace BetterFPS.Systems
             }
         }
 
-        private void UpdateMemoryAndGcGuard(double nowSec)
+        private void UpdateMemoryAndGcGuard(double nowSec, bool activeGameplay)
         {
             // Managed + Unity native memory approximation + real Windows OS / process RAM
             double unityAllocMb = 0.0;
@@ -460,7 +619,13 @@ namespace BetterFPS.Systems
             catch
             {
             }
-            double managedMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+            long managedBytes = GC.GetTotalMemory(false);
+            double managedMb = managedBytes / (1024.0 * 1024.0);
+            _allocTracker.SampleHeap(managedBytes, nowSec);
+            BetterFpsRuntimeState.ManagedHeapMb = _allocTracker.CurrentHeapMb;
+            BetterFpsRuntimeState.ManagedPeakHeapMb = _allocTracker.PeakHeapMb;
+            BetterFpsRuntimeState.ManagedAllocRateMbPerSec = _allocTracker.AllocRateMbPerSec;
+            BetterFpsRuntimeState.ManagedTotalAllocMb = _allocTracker.TotalPositiveAllocMb;
             double unityHeapMb = Math.Max(unityAllocMb, managedMb);
             BetterFpsRuntimeState.UnityAllocMb = unityHeapMb;
 
@@ -527,38 +692,39 @@ namespace BetterFPS.Systems
                 }
             }
 
-            // Unity incremental GC time slice tuning
-            if (_settings.EnableIncrementalGcTuning)
+            // Unity incremental GC time slice tuning (always capture/report actual engine slice)
+            try
             {
-                try
+                if (!_hasSavedGcSlice)
                 {
-                    if (!_hasSavedGcSlice)
-                    {
-                        _origGcSliceNs = UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds;
-                        _hasSavedGcSlice = true;
-                    }
+                    _origGcSliceNs = UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds;
+                    _appliedGcSliceNs = _origGcSliceNs;
+                    _hasSavedGcSlice = true;
+                }
+
+                if (_settings.EnableIncrementalGcTuning)
+                {
                     ulong targetNs = (ulong)Math.Round(MathUtil.Clamp(_settings.IncrementalGcTimeSliceMs, 0.5f, 4.0f) * 1_000_000.0);
                     if (targetNs != _appliedGcSliceNs)
                     {
                         UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds = targetNs;
                         _appliedGcSliceNs = targetNs;
                     }
-                    BetterFpsRuntimeState.IncrementalGcSliceMs = _settings.IncrementalGcTimeSliceMs;
                 }
-                catch
-                {
-                }
-            }
-            else if (_hasSavedGcSlice)
-            {
-                try
+                else if (_appliedGcSliceNs != _origGcSliceNs)
                 {
                     UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds = _origGcSliceNs;
                     _appliedGcSliceNs = _origGcSliceNs;
                 }
-                catch
-                {
-                }
+
+                ulong actualNs = UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds;
+                BetterFpsRuntimeState.OrigGcSliceMs = (float)(_origGcSliceNs / 1_000_000.0);
+                BetterFpsRuntimeState.ActualGcSliceMs = (float)(actualNs / 1_000_000.0);
+                BetterFpsRuntimeState.IncrementalGcSliceMs = BetterFpsRuntimeState.ActualGcSliceMs;
+                BetterFpsRuntimeState.IncrementalGcTuningEnabled = _settings.EnableIncrementalGcTuning;
+            }
+            catch
+            {
             }
 
             // Unity JobWorker thread reservation tuning (reduces SMT/L2 contention with Main + Render threads)
@@ -596,10 +762,218 @@ namespace BetterFPS.Systems
             catch
             {
             }
+
+            // Three-tier RAM management (Performance / Balanced / LowMemory)
+            ApplyRamManagement(nowSec, activeGameplay);
+        }
+
+        private void CaptureOriginalRamSettings()
+        {
+            if (_hasSavedRamSettings)
+                return;
+
+            // Only query Procedural VT cache (CS2 uses VTProceduralCPU) and guard against garbage return values.
+            try
+            {
+#pragma warning disable CS0618
+                int rawProc = UnityEngine.Rendering.VirtualTexturing.Procedural.GetCPUCacheSize();
+#pragma warning restore CS0618
+                if (rawProc >= RamPressurePolicy.MinValidVtCpuCacheMb && rawProc <= RamPressurePolicy.MaxValidVtCpuCacheMb)
+                {
+                    _origVtProcCpuCacheMb = rawProc;
+                }
+                else
+                {
+                    _origVtProcCpuCacheMb = 0;
+                    ModDiagnostics.Info("Skipped VT CPU cache management: out-of-range reported size (" + rawProc + " MB).");
+                }
+            }
+            catch
+            {
+                _origVtProcCpuCacheMb = 0;
+            }
+            try
+            {
+                _origUploadTimeSlice = QualitySettings.asyncUploadTimeSlice;
+                _origUploadPersistent = QualitySettings.asyncUploadPersistentBuffer;
+                _origUploadBufferSize = QualitySettings.asyncUploadBufferSize;
+                _origDiscardUnusedMips = Texture.streamingTextureDiscardUnusedMips;
+            }
+            catch
+            {
+            }
+
+            _appliedVtProcCpuCacheMb = _origVtProcCpuCacheMb;
+            _appliedUploadTimeSlice = _origUploadTimeSlice;
+            _appliedUploadPersistent = _origUploadPersistent;
+            _appliedUploadBufferSize = _origUploadBufferSize;
+            _appliedDiscardUnusedMips = _origDiscardUnusedMips;
+            _hasSavedRamSettings = true;
+
+            BetterFpsRuntimeState.VtCpuCacheOrigMb = _origVtProcCpuCacheMb;
+            BetterFpsRuntimeState.VtCpuCacheAppliedMb = _origVtProcCpuCacheMb;
+            BetterFpsRuntimeState.AsyncUploadTimeSliceOrig = _origUploadTimeSlice;
+            BetterFpsRuntimeState.AsyncUploadTimeSliceApplied = _origUploadTimeSlice;
+            BetterFpsRuntimeState.AsyncUploadPersistentApplied = _origUploadPersistent;
+            BetterFpsRuntimeState.AsyncUploadBufferSizeApplied = _origUploadBufferSize;
+            BetterFpsRuntimeState.DiscardUnusedMipsApplied = _origDiscardUnusedMips;
+        }
+
+        private void ApplyRamManagement(double nowSec, bool activeGameplay)
+        {
+            CaptureOriginalRamSettings();
+
+            // Finish measuring reclaimed RAM from a previous UI image cache clear
+            if (_pendingUiReclaimMeasure && nowSec >= _uiReclaimMeasureAtSec)
+            {
+                _pendingUiReclaimMeasure = false;
+                double delta = _uiReclaimBeforeProcMb - BetterFpsRuntimeState.ProcessRamMb;
+                if (delta > 0.0)
+                {
+                    BetterFpsRuntimeState.UiCacheReclaimedMb += delta;
+                }
+                ModDiagnostics.Info(string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "UI unused image cache cleanup delta: {0:F1} MB (total reclaimed: {1:F1} MB)",
+                    delta, BetterFpsRuntimeState.UiCacheReclaimedMb));
+            }
+
+            bool isPaused = _simulationSystem != null && _simulationSystem.selectedSpeed <= 0.0001f;
+            double elapsedSinceLoadSec = activeGameplay ? Math.Max(0.0, nowSec - _gameplayStartSec) : 0.0;
+
+            RamTuningDecision decision = RamPressurePolicy.Evaluate(
+                _settings.MemoryMode,
+                BetterFpsRuntimeState.RamUsedMb,
+                BetterFpsRuntimeState.RamTotalMb,
+                _origVtProcCpuCacheMb,
+                _origUploadTimeSlice,
+                _origUploadPersistent,
+                _origUploadBufferSize,
+                isPaused,
+                elapsedSinceLoadSec,
+                nowSec,
+                _lastUiCacheClearSec);
+
+            // Shrink-only VT CPU Cache (never increases above original game setting; strictly validated range)
+            if (_origVtProcCpuCacheMb >= RamPressurePolicy.MinValidVtCpuCacheMb)
+            {
+                int targetProc = decision.TargetVtCpuCacheMb;
+                if (targetProc >= RamPressurePolicy.MinValidVtCpuCacheMb &&
+                    targetProc <= _origVtProcCpuCacheMb &&
+                    targetProc != _appliedVtProcCpuCacheMb)
+                {
+                    try
+                    {
+#pragma warning disable CS0618
+                        UnityEngine.Rendering.VirtualTexturing.Procedural.SetCPUCacheSize(targetProc);
+#pragma warning restore CS0618
+                        _appliedVtProcCpuCacheMb = targetProc;
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            BetterFpsRuntimeState.VtCpuCacheAppliedMb = _appliedVtProcCpuCacheMb;
+
+            // Async Upload & Mipmap discard (conservative defaults in Balanced; aggressive strictly in LowMemory)
+            try
+            {
+                if (decision.AsyncUploadTimeSlice != _appliedUploadTimeSlice && decision.AsyncUploadTimeSlice > 0)
+                {
+                    QualitySettings.asyncUploadTimeSlice = decision.AsyncUploadTimeSlice;
+                    _appliedUploadTimeSlice = decision.AsyncUploadTimeSlice;
+                }
+                if (decision.AsyncUploadPersistentBuffer != _appliedUploadPersistent)
+                {
+                    QualitySettings.asyncUploadPersistentBuffer = decision.AsyncUploadPersistentBuffer;
+                    _appliedUploadPersistent = decision.AsyncUploadPersistentBuffer;
+                }
+                if (decision.AsyncUploadBufferSize != _appliedUploadBufferSize && decision.AsyncUploadBufferSize > 0)
+                {
+                    QualitySettings.asyncUploadBufferSize = decision.AsyncUploadBufferSize;
+                    _appliedUploadBufferSize = decision.AsyncUploadBufferSize;
+                }
+                if (decision.DiscardUnusedMips != _appliedDiscardUnusedMips)
+                {
+                    Texture.streamingTextureDiscardUnusedMips = decision.DiscardUnusedMips;
+                    _appliedDiscardUnusedMips = decision.DiscardUnusedMips;
+                }
+            }
+            catch
+            {
+            }
+
+            BetterFpsRuntimeState.AsyncUploadTimeSliceApplied = _appliedUploadTimeSlice;
+            BetterFpsRuntimeState.AsyncUploadPersistentApplied = _appliedUploadPersistent;
+            BetterFpsRuntimeState.AsyncUploadBufferSizeApplied = _appliedUploadBufferSize;
+            BetterFpsRuntimeState.DiscardUnusedMipsApplied = _appliedDiscardUnusedMips;
+
+            // Safe Coherent UI unused image cache cleanup (direct Colossal.UI reference, zero View cache nuke)
+            if (decision.ClearUiImageCache)
+            {
+                try
+                {
+                    Colossal.UI.UISystem defaultUi = Colossal.UI.UIManager.defaultUISystem;
+                    if (defaultUi != null)
+                    {
+                        _uiReclaimBeforeProcMb = BetterFpsRuntimeState.ProcessRamMb;
+                        defaultUi.ClearCachedUnusedImages();
+                        _lastUiCacheClearSec = nowSec;
+                        _pendingUiReclaimMeasure = true;
+                        _uiReclaimMeasureAtSec = nowSec + 2.0;
+                        BetterFpsRuntimeState.UiCacheCleanCount++;
+                    }
+                }
+                catch
+                {
+                }
+            }
         }
 
         private void RestoreSimulationAndMemoryState()
         {
+            if (_hasSavedRamSettings)
+            {
+                try
+                {
+                    if (_origVtProcCpuCacheMb >= RamPressurePolicy.MinValidVtCpuCacheMb && _appliedVtProcCpuCacheMb != _origVtProcCpuCacheMb)
+                    {
+#pragma warning disable CS0618
+                        UnityEngine.Rendering.VirtualTexturing.Procedural.SetCPUCacheSize(_origVtProcCpuCacheMb);
+#pragma warning restore CS0618
+                        _appliedVtProcCpuCacheMb = _origVtProcCpuCacheMb;
+                    }
+                    if (_origUploadTimeSlice > 0 && _appliedUploadTimeSlice != _origUploadTimeSlice)
+                    {
+                        QualitySettings.asyncUploadTimeSlice = _origUploadTimeSlice;
+                        _appliedUploadTimeSlice = _origUploadTimeSlice;
+                    }
+                    if (_appliedUploadPersistent != _origUploadPersistent)
+                    {
+                        QualitySettings.asyncUploadPersistentBuffer = _origUploadPersistent;
+                        _appliedUploadPersistent = _origUploadPersistent;
+                    }
+                    if (_origUploadBufferSize > 0 && _appliedUploadBufferSize != _origUploadBufferSize)
+                    {
+                        QualitySettings.asyncUploadBufferSize = _origUploadBufferSize;
+                        _appliedUploadBufferSize = _origUploadBufferSize;
+                    }
+                    if (_appliedDiscardUnusedMips != _origDiscardUnusedMips)
+                    {
+                        Texture.streamingTextureDiscardUnusedMips = _origDiscardUnusedMips;
+                        _appliedDiscardUnusedMips = _origDiscardUnusedMips;
+                    }
+                }
+                catch
+                {
+                }
+                BetterFpsRuntimeState.VtCpuCacheAppliedMb = _appliedVtProcCpuCacheMb;
+                BetterFpsRuntimeState.AsyncUploadTimeSliceApplied = _appliedUploadTimeSlice;
+                BetterFpsRuntimeState.AsyncUploadPersistentApplied = _appliedUploadPersistent;
+                BetterFpsRuntimeState.AsyncUploadBufferSizeApplied = _appliedUploadBufferSize;
+                BetterFpsRuntimeState.DiscardUnusedMipsApplied = _appliedDiscardUnusedMips;
+            }
             if (_jobWorkersModified)
             {
                 try

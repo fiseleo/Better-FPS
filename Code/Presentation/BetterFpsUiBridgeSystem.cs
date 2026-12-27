@@ -102,8 +102,14 @@ namespace BetterFPS.Presentation
         private void OnToggleProfiler()
         {
             if (_settings == null) return;
-            _settings.EnableLiveProfiler = !_settings.EnableLiveProfiler;
-            BetterFpsRuntimeState.ProfilerEnabled = _settings.EnableLiveProfiler;
+            // Cycle: Lite -> Standard -> Full -> Lite
+            ProfilerMode next = _settings.ActiveProfilerMode == ProfilerMode.Lite
+                ? ProfilerMode.Standard
+                : (_settings.ActiveProfilerMode == ProfilerMode.Standard ? ProfilerMode.Full : ProfilerMode.Lite);
+            _settings.ActiveProfilerMode = next;
+            _settings.EnableLiveProfiler = next == ProfilerMode.Full;
+            BetterFpsRuntimeState.ActiveProfilerMode = next;
+            BetterFpsRuntimeState.ProfilerEnabled = next == ProfilerMode.Full;
             _settings.ApplyAndSave();
             PublishSnapshot();
         }
@@ -179,10 +185,12 @@ namespace BetterFPS.Presentation
             _sb.Append('{');
             AppendBool("enabled", BetterFpsRuntimeState.ModEnabled, true);
             AppendBool("profiler", BetterFpsRuntimeState.ProfilerEnabled, true);
+            AppendStr("profMode", FormatProfilerMode(BetterFpsRuntimeState.ActiveProfilerMode), true);
+            AppendStr("memMode", FormatMemoryMode(BetterFpsRuntimeState.ActiveMemoryMode), true);
             AppendBool("governor", BetterFpsRuntimeState.GovernorEnabled, true);
             AppendStr("locale", locale, true);
             AppendStr("preset", BetterFpsRuntimeState.ActivePresetLabel, true);
-            AppendStr("bottleneck", BetterFpsRuntimeState.CurrentBottleneck.ToString(), true);
+            AppendStr("bottleneck", FormatBottleneck(BetterFpsRuntimeState.CurrentBottleneck), true);
             AppendNum("fps", fs.AvgFps, true);
             AppendNum("low1", fs.OnePercentLowFps, true);
             AppendNum("cpuGame", fs.AvgCpuGameMs, true);
@@ -243,9 +251,28 @@ namespace BetterFPS.Presentation
             AppendNum("avx2Us", avxUs, true);
             AppendInt("avx2StatCalls", (int)Math.Min(int.MaxValue, avxStatCalls), true);
             AppendNum("avx2StatUs", avxStatUs, true);
-            AppendNum("gcSlice", BetterFpsRuntimeState.IncrementalGcSliceMs, true);
+            AppendNum("gcSlice", BetterFpsRuntimeState.ActualGcSliceMs, true);
+            AppendNum("gcOrigSlice", BetterFpsRuntimeState.OrigGcSliceMs, true);
+            AppendInt("gcEv", (int)Math.Min(int.MaxValue, BetterFpsRuntimeState.GcEventTotalCount), true);
+            AppendNum("gcMaxMs", BetterFpsRuntimeState.GcSpikeMaxFrameMs, true);
+            AppendNum("mHeap", BetterFpsRuntimeState.ManagedHeapMb, true);
+            AppendNum("mAllocRate", BetterFpsRuntimeState.ManagedAllocRateMbPerSec, true);
+            AppendNum("agcExecMs", BetterFpsRuntimeState.AdaptiveGcActualExecMs, true);
             AppendBool("memPulse", BetterFpsRuntimeState.MemoryUnloadPulsing, true);
             AppendInt("memPulses", BetterFpsRuntimeState.MemoryUnloadPulseCount, true);
+            AppendInt("dualSpk", (int)Math.Min(int.MaxValue, BetterFpsRuntimeState.DualTotalSpikes), true);
+            AppendInt("gcSpk", (int)Math.Min(int.MaxValue, BetterFpsRuntimeState.DualGcCorrelatedSpikes), true);
+            AppendBool("gcNonGen", BetterFpsRuntimeState.GcNonGenerational, true);
+            AppendInt("agcCalls", (int)Math.Min(int.MaxValue, BetterFpsRuntimeState.AdaptiveGcCalls), true);
+            AppendBool("agcOff", BetterFpsRuntimeState.AdaptiveGcAutoDisabled, true);
+            AppendInt("vtOrig", BetterFpsRuntimeState.VtCpuCacheOrigMb, true);
+            AppendInt("vtApp", BetterFpsRuntimeState.VtCpuCacheAppliedMb, true);
+            AppendInt("upSlice", BetterFpsRuntimeState.AsyncUploadTimeSliceApplied, true);
+            AppendBool("upPers", BetterFpsRuntimeState.AsyncUploadPersistentApplied, true);
+            AppendBool("mipDisc", BetterFpsRuntimeState.DiscardUnusedMipsApplied, true);
+            AppendInt("uiClean", BetterFpsRuntimeState.UiCacheCleanCount, true);
+            AppendNum("uiRecMb", BetterFpsRuntimeState.UiCacheReclaimedMb, true);
+            AppendStr("lastSpk", BetterFpsRuntimeState.LastSpikeSummary, true);
             AppendBool("memWarn", BetterFpsRuntimeState.MemoryHighRamPressure || BetterFpsRuntimeState.MemoryHighMeshPressure, _panelOpen);
 
             // Skip heavy profiler arrays when dashboard is closed (near-zero overhead!)
@@ -269,6 +296,29 @@ namespace BetterFPS.Presentation
                 AppendEntriesArray(snap.TopMods);
                 _sb.Append(",\"vanilla\":");
                 AppendEntriesArray(snap.TopVanilla);
+                _sb.Append(",\"topSpikes\":[");
+                List<FrameSpikeRecord> topSp = _governorSystem != null ? _governorSystem.GetTopSpikes(5) : null;
+                if (topSp != null)
+                {
+                    for (int i = 0; i < topSp.Count; i++)
+                    {
+                        if (i > 0) _sb.Append(',');
+                        FrameSpikeRecord sp = topSp[i];
+                        string who = !string.IsNullOrEmpty(sp.TopSystemName) ? sp.TopSystemName : sp.TopPhaseName;
+                        _sb.Append("{\"n\":\"");
+                        AppendEscaped(string.IsNullOrEmpty(who) ? "-" : who);
+                        _sb.Append("\",\"a\":\"");
+                        AppendEscaped(sp.GcOccurred ? (sp.GcNonGenerational ? "GC*" : "GC") : (string.IsNullOrEmpty(sp.TopSystemAssembly) ? "Phase" : sp.TopSystemAssembly));
+                        _sb.Append("\",\"avg\":");
+                        _sb.Append(sp.FrameMs.ToString("0.#", CultureInfo.InvariantCulture));
+                        _sb.Append(",\"p95\":");
+                        _sb.Append(sp.CpuGameMs.ToString("0.#", CultureInfo.InvariantCulture));
+                        _sb.Append(",\"s\":");
+                        _sb.Append(sp.GcOccurred ? 1 : 0);
+                        _sb.Append('}');
+                    }
+                }
+                _sb.Append(']');
             }
 
             _sb.Append('}');
@@ -330,6 +380,38 @@ namespace BetterFPS.Presentation
         {
             _sb.Append('"').Append(key).Append("\":").Append(val ? "true" : "false");
             if (comma) _sb.Append(',');
+        }
+
+        private static string FormatProfilerMode(ProfilerMode mode)
+        {
+            switch (mode)
+            {
+                case ProfilerMode.Lite: return "Lite";
+                case ProfilerMode.Full: return "Full";
+                default: return "Standard";
+            }
+        }
+
+        private static string FormatMemoryMode(MemoryOptimizationMode mode)
+        {
+            switch (mode)
+            {
+                case MemoryOptimizationMode.Performance: return "Performance";
+                case MemoryOptimizationMode.LowMemory: return "LowMemory";
+                default: return "Balanced";
+            }
+        }
+
+        private static string FormatBottleneck(BottleneckKind kind)
+        {
+            switch (kind)
+            {
+                case BottleneckKind.GpuBound: return "GpuBound";
+                case BottleneckKind.CpuGameBound: return "CpuGameBound";
+                case BottleneckKind.CpuRenderBound: return "CpuRenderBound";
+                case BottleneckKind.Balanced: return "Balanced";
+                default: return "None";
+            }
         }
 
         private void AppendEscaped(string s)

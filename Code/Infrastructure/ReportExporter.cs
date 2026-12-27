@@ -41,7 +41,36 @@ namespace BetterFPS.Infrastructure
             long vanillaUiSkipped,
             int jobWorkersActive,
             int jobWorkersDefault,
-            int jobWorkersReserve)
+            int jobWorkersReserve,
+            List<FrameSpikeRecord> topSpikes = null,
+            long dualTotalSpikes = 0,
+            long dualAbsSpikes = 0,
+            long dualRelSpikes = 0,
+            long dualGcCorrelatedSpikes = 0,
+            bool gcNonGenerational = false,
+            string profilerMode = "Standard",
+            string memoryMode = "Balanced",
+            long adaptiveGcCalls = 0,
+            double adaptiveGcTotalBudgetMs = 0.0,
+            bool adaptiveGcAutoDisabled = false,
+            int vtOrigMb = 0,
+            int vtAppliedMb = 0,
+            int uploadSliceOrig = 0,
+            int uploadSliceApplied = 0,
+            bool uploadPersistent = true,
+            bool discardUnusedMips = false,
+            int uiCacheCleanCount = 0,
+            double uiCacheReclaimedMb = 0.0,
+            float gcActualSliceMs = 3.0f,
+            float gcOrigSliceMs = 3.0f,
+            bool gcTuningEnabled = false,
+            long gcEvents = 0,
+            double gcSpikeTotalMs = 0.0,
+            double gcSpikeMaxMs = 0.0,
+            double managedHeapMb = 0.0,
+            double managedPeakHeapMb = 0.0,
+            double managedAllocRateMbSec = 0.0,
+            double adaptiveGcActualExecMs = 0.0)
         {
             if (string.IsNullOrWhiteSpace(logsDir))
                 throw new ArgumentException("logsDir must not be empty.", nameof(logsDir));
@@ -58,7 +87,13 @@ namespace BetterFPS.Infrastructure
                 shadowDistanceScale, shadowBias, waterInterval,
                 activePreset, shaderTier, cpuIsa, avx2Active, avx2Status,
                 avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs,
-                vanillaUiSkipped, jobWorkersActive, jobWorkersDefault, jobWorkersReserve), Encoding.UTF8);
+                vanillaUiSkipped, jobWorkersActive, jobWorkersDefault, jobWorkersReserve,
+                topSpikes, dualTotalSpikes, dualAbsSpikes, dualRelSpikes, dualGcCorrelatedSpikes, gcNonGenerational,
+                profilerMode, memoryMode, adaptiveGcCalls, adaptiveGcTotalBudgetMs, adaptiveGcAutoDisabled,
+                vtOrigMb, vtAppliedMb, uploadSliceOrig, uploadSliceApplied, uploadPersistent, discardUnusedMips,
+                uiCacheCleanCount, uiCacheReclaimedMb,
+                gcActualSliceMs, gcOrigSliceMs, gcTuningEnabled, gcEvents, gcSpikeTotalMs, gcSpikeMaxMs,
+                managedHeapMb, managedPeakHeapMb, managedAllocRateMbSec, adaptiveGcActualExecMs), Encoding.UTF8);
 
             File.WriteAllText(jsonPath, BuildJson(
                 frameStats, governor, profiler,
@@ -67,7 +102,13 @@ namespace BetterFPS.Infrastructure
                 shadowDistanceScale, shadowBias, waterInterval,
                 activePreset, shaderTier, cpuIsa, avx2Active, avx2Status,
                 avx2Patched, avx2Total, avx2Calls, avx2Cells, avx2AvgUs, avx2StatCalls, avx2StatAvgUs,
-                vanillaUiSkipped, jobWorkersActive, jobWorkersDefault, jobWorkersReserve), Encoding.UTF8);
+                vanillaUiSkipped, jobWorkersActive, jobWorkersDefault, jobWorkersReserve,
+                topSpikes, dualTotalSpikes, dualAbsSpikes, dualRelSpikes, dualGcCorrelatedSpikes, gcNonGenerational,
+                profilerMode, memoryMode, adaptiveGcCalls, adaptiveGcTotalBudgetMs, adaptiveGcAutoDisabled,
+                vtOrigMb, vtAppliedMb, uploadSliceOrig, uploadSliceApplied, uploadPersistent, discardUnusedMips,
+                uiCacheCleanCount, uiCacheReclaimedMb,
+                gcActualSliceMs, gcOrigSliceMs, gcTuningEnabled, gcEvents, gcSpikeTotalMs, gcSpikeMaxMs,
+                managedHeapMb, managedPeakHeapMb, managedAllocRateMbSec, adaptiveGcActualExecMs), Encoding.UTF8);
 
             ModDiagnostics.Info("Exported profiler report: " + mdPath);
             return mdPath;
@@ -104,13 +145,42 @@ namespace BetterFPS.Infrastructure
             long vanillaUiSkipped,
             int jobWorkersActive,
             int jobWorkersDefault,
-            int jobWorkersReserve)
+            int jobWorkersReserve,
+            List<FrameSpikeRecord> topSpikes,
+            long dualTotalSpikes,
+            long dualAbsSpikes,
+            long dualRelSpikes,
+            long dualGcCorrelatedSpikes,
+            bool gcNonGenerational,
+            string profilerMode,
+            string memoryMode,
+            long adaptiveGcCalls,
+            double adaptiveGcTotalBudgetMs,
+            bool adaptiveGcAutoDisabled,
+            int vtOrigMb,
+            int vtAppliedMb,
+            int uploadSliceOrig,
+            int uploadSliceApplied,
+            bool uploadPersistent,
+            bool discardUnusedMips,
+            int uiCacheCleanCount,
+            double uiCacheReclaimedMb,
+            float gcActualSliceMs,
+            float gcOrigSliceMs,
+            bool gcTuningEnabled,
+            long gcEvents,
+            double gcSpikeTotalMs,
+            double gcSpikeMaxMs,
+            double managedHeapMb,
+            double managedPeakHeapMb,
+            double managedAllocRateMbSec,
+            double adaptiveGcActualExecMs)
         {
-            var sb = new StringBuilder(4096);
+            var sb = new StringBuilder(6144);
             sb.AppendLine("# Better FPS Diagnostic Report");
             sb.AppendLine();
             sb.AppendLine("- Generated: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
-            sb.AppendLine("- Active Preset: `" + activePreset + "`");
+            sb.AppendLine("- Active Preset: `" + activePreset + "` | Profiler Mode: `" + profilerMode + "` | Memory Mode: `" + memoryMode + "`");
             sb.AppendLine("- Bottleneck: `" + governor.Bottleneck + "`");
             sb.AppendLine();
             sb.AppendLine("## Frame Summary");
@@ -124,6 +194,7 @@ namespace BetterFPS.Infrastructure
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "| GPU (ms) | {0:F2} |", frameStats.AvgGpuMs));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "| GPU Bound % | {0:F1}% |", frameStats.GpuBoundPercent));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "| Frame Spikes (>=50ms) | {0} |", frameStats.SpikeCount));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "| Median / P99 Frame (ms) | {0:F2} / {1:F2} |", frameStats.MedianFrameMs, frameStats.P99FrameMs));
             sb.AppendLine();
             sb.AppendLine("## Pipeline & Memory State");
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Shader Tier: `{0}`", shaderTier));
@@ -131,7 +202,32 @@ namespace BetterFPS.Infrastructure
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Motion Vectors Enabled: `{0}` | Water GPU Interval: `{1}`", motionVectorsEnabled, waterInterval));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Mesh Memory: `{0:F1} / {1:F1} MB`", meshUsedMb, meshBudgetMb));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- System RAM (OS): `{0:F1} / {1:F1} MB` | Process RAM (Cities2.exe): `{2:F1} MB` | Unity Heap: `{3:F1} MB`", ramUsedMb, ramTotalMb, processRamMb, unityAllocMb));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- VT CPU Cache: `{0} MB` (Orig: `{1} MB`) | Async Upload Slice: `{2} ms` (Orig: `{3} ms`, Persistent: `{4}`) | Discard Unused Mips: `{5}`", vtAppliedMb, vtOrigMb, uploadSliceApplied, uploadSliceOrig, uploadPersistent, discardUnusedMips));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- UI Unused Image Cleanups: `{0}` | Measured Reclaimed: `{1:F1} MB`", uiCacheCleanCount, uiCacheReclaimedMb));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Adaptive Incremental GC: `{0}` calls (`{1:F1} ms` budget / `{2:F2} ms` actual) | Auto-Disabled: `{3}` | GC Non-Generational (Boehm): `{4}`", adaptiveGcCalls, adaptiveGcTotalBudgetMs, adaptiveGcActualExecMs, adaptiveGcAutoDisabled, gcNonGenerational));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- GC Diagnostics: Actual Slice `{0:F2} ms` (Orig: `{1:F2} ms`, Tuning: `{2}`) | Events: `{3}` | GC Frame Total/Max: `{4:F1} / {5:F1} ms` | Managed Heap: `{6:F1} MB` (Peak: `{7:F1} MB`, Alloc Rate: `{8:F2} MB/s`)", gcActualSliceMs, gcOrigSliceMs, gcTuningEnabled, gcEvents, gcSpikeTotalMs, gcSpikeMaxMs, managedHeapMb, managedPeakHeapMb, managedAllocRateMbSec));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Governor LOD Scale: `{0:F2}` | Shadow Dist Scale: `{1:F2}` | PostFX Scale: `{2:F2}` | Shadow Bias Delta: `+{3}`", governor.LodScale, governor.ShadowDistanceScale, governor.PostFxScale, governor.ShadowBiasDelta));
+            sb.AppendLine();
+            sb.AppendLine("## 1% Low / Frame Spike Attribution");
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Dual Spikes Total: `{0}` (Absolute >=33.3ms: `{1}` | Relative >=max(28ms,2.2xMed): `{2}` | GC-Correlated: `{3}`)", dualTotalSpikes, dualAbsSpikes, dualRelSpikes, dualGcCorrelatedSpikes));
+            if (topSpikes != null && topSpikes.Count > 0)
+            {
+                sb.AppendLine("| Frame | Time (s) | Frame (ms) | Game (ms) | Render (ms) | GPU (ms) | Kind | GC | Top Phase | Top System |");
+                sb.AppendLine("|---:|---:|---:|---:|---:|---:|---|---|---|---|");
+                for (int i = 0; i < topSpikes.Count; i++)
+                {
+                    FrameSpikeRecord sp = topSpikes[i];
+                    string kind = sp.IsAbsolute && sp.IsRelative ? "Abs+Rel" : (sp.IsAbsolute ? "Abs" : "Rel");
+                    string gcCol = sp.GcOccurred
+                        ? (sp.GcNonGenerational ? "Yes(Boehm)" : string.Format(CultureInfo.InvariantCulture, "Yes({0}/{1}/{2})", sp.GcGen0Delta, sp.GcGen1Delta, sp.GcGen2Delta))
+                        : "No";
+                    string phaseCol = string.IsNullOrEmpty(sp.TopPhaseName) ? "-" : string.Format(CultureInfo.InvariantCulture, "{0} ({1:F1})", sp.TopPhaseName, sp.TopPhaseMs);
+                    string sysCol = string.IsNullOrEmpty(sp.TopSystemName) ? "-" : string.Format(CultureInfo.InvariantCulture, "{0} [{1}] ({2:F1})", sp.TopSystemName, sp.TopSystemAssembly, sp.TopSystemMs);
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "| {0} | {1:F1} | {2:F2} | {3:F2} | {4:F2} | {5:F2} | {6} | {7} | {8} | {9} |",
+                        sp.FrameNumber, sp.ElapsedSec, sp.FrameMs, sp.CpuGameMs, sp.CpuRenderMs, sp.GpuMs, kind, gcCol, phaseCol, sysCol));
+                }
+            }
             sb.AppendLine();
             sb.AppendLine("## CPU AVX2 / FMA3 Engine");
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "- Detected ISA: `{0}` | Status: `{1}` | Enabled: `{2}` | Patched Vanilla Systems: `{3}/{4}`", cpuIsa ?? "Unknown", avx2Status ?? "Unknown", avx2Active, avx2Patched, avx2Total));
@@ -231,12 +327,43 @@ namespace BetterFPS.Infrastructure
             long vanillaUiSkipped,
             int jobWorkersActive,
             int jobWorkersDefault,
-            int jobWorkersReserve)
+            int jobWorkersReserve,
+            List<FrameSpikeRecord> topSpikes,
+            long dualTotalSpikes,
+            long dualAbsSpikes,
+            long dualRelSpikes,
+            long dualGcCorrelatedSpikes,
+            bool gcNonGenerational,
+            string profilerMode,
+            string memoryMode,
+            long adaptiveGcCalls,
+            double adaptiveGcTotalBudgetMs,
+            bool adaptiveGcAutoDisabled,
+            int vtOrigMb,
+            int vtAppliedMb,
+            int uploadSliceOrig,
+            int uploadSliceApplied,
+            bool uploadPersistent,
+            bool discardUnusedMips,
+            int uiCacheCleanCount,
+            double uiCacheReclaimedMb,
+            float gcActualSliceMs,
+            float gcOrigSliceMs,
+            bool gcTuningEnabled,
+            long gcEvents,
+            double gcSpikeTotalMs,
+            double gcSpikeMaxMs,
+            double managedHeapMb,
+            double managedPeakHeapMb,
+            double managedAllocRateMbSec,
+            double adaptiveGcActualExecMs)
         {
-            var sb = new StringBuilder(4096);
+            var sb = new StringBuilder(6144);
             sb.Append('{');
             sb.Append("\"generated\":\"").Append(DateTime.Now.ToString("o", CultureInfo.InvariantCulture)).Append("\",");
             sb.Append("\"preset\":\"").Append(EscapeJson(activePreset)).Append("\",");
+            sb.Append("\"profilerMode\":\"").Append(EscapeJson(profilerMode)).Append("\",");
+            sb.Append("\"memoryMode\":\"").Append(EscapeJson(memoryMode)).Append("\",");
             sb.Append("\"bottleneck\":\"").Append(governor.Bottleneck.ToString()).Append("\",");
             sb.Append("\"avgFps\":").Append(Fmt(frameStats.AvgFps)).Append(',');
             sb.Append("\"low1Fps\":").Append(Fmt(frameStats.OnePercentLowFps)).Append(',');
@@ -273,7 +400,62 @@ namespace BetterFPS.Infrastructure
             sb.Append("\"jobWorkersActive\":").Append(jobWorkersActive).Append(',');
             sb.Append("\"jobWorkersDefault\":").Append(jobWorkersDefault).Append(',');
             sb.Append("\"jobWorkersReserve\":").Append(jobWorkersReserve).Append(',');
-            sb.Append("\"topMods\":");
+            sb.Append("\"medianFrameMs\":").Append(Fmt(frameStats.MedianFrameMs)).Append(',');
+            sb.Append("\"p99FrameMs\":").Append(Fmt(frameStats.P99FrameMs)).Append(',');
+            sb.Append("\"dualTotalSpikes\":").Append(dualTotalSpikes).Append(',');
+            sb.Append("\"dualAbsSpikes\":").Append(dualAbsSpikes).Append(',');
+            sb.Append("\"dualRelSpikes\":").Append(dualRelSpikes).Append(',');
+            sb.Append("\"dualGcCorrelatedSpikes\":").Append(dualGcCorrelatedSpikes).Append(',');
+            sb.Append("\"gcNonGenerational\":").Append(gcNonGenerational ? "true" : "false").Append(',');
+            sb.Append("\"adaptiveGcCalls\":").Append(adaptiveGcCalls).Append(',');
+            sb.Append("\"adaptiveGcTotalBudgetMs\":").Append(Fmt(adaptiveGcTotalBudgetMs)).Append(',');
+            sb.Append("\"adaptiveGcAutoDisabled\":").Append(adaptiveGcAutoDisabled ? "true" : "false").Append(',');
+            sb.Append("\"vtCpuCacheOrigMb\":").Append(vtOrigMb).Append(',');
+            sb.Append("\"vtCpuCacheAppliedMb\":").Append(vtAppliedMb).Append(',');
+            sb.Append("\"asyncUploadTimeSliceOrig\":").Append(uploadSliceOrig).Append(',');
+            sb.Append("\"asyncUploadTimeSliceApplied\":").Append(uploadSliceApplied).Append(',');
+            sb.Append("\"asyncUploadPersistent\":").Append(uploadPersistent ? "true" : "false").Append(',');
+            sb.Append("\"discardUnusedMips\":").Append(discardUnusedMips ? "true" : "false").Append(',');
+            sb.Append("\"uiCacheCleanCount\":").Append(uiCacheCleanCount).Append(',');
+            sb.Append("\"uiCacheReclaimedMb\":").Append(Fmt(uiCacheReclaimedMb)).Append(',');
+            sb.Append("\"gcActualSliceMs\":").Append(Fmt(gcActualSliceMs)).Append(',');
+            sb.Append("\"gcOrigSliceMs\":").Append(Fmt(gcOrigSliceMs)).Append(',');
+            sb.Append("\"gcTuningEnabled\":").Append(gcTuningEnabled ? "true" : "false").Append(',');
+            sb.Append("\"gcEvents\":").Append(gcEvents).Append(',');
+            sb.Append("\"gcSpikeTotalMs\":").Append(Fmt(gcSpikeTotalMs)).Append(',');
+            sb.Append("\"gcSpikeMaxMs\":").Append(Fmt(gcSpikeMaxMs)).Append(',');
+            sb.Append("\"managedHeapMb\":").Append(Fmt(managedHeapMb)).Append(',');
+            sb.Append("\"managedPeakHeapMb\":").Append(Fmt(managedPeakHeapMb)).Append(',');
+            sb.Append("\"managedAllocRateMbSec\":").Append(Fmt(managedAllocRateMbSec)).Append(',');
+            sb.Append("\"adaptiveGcActualExecMs\":").Append(Fmt(adaptiveGcActualExecMs)).Append(',');
+            sb.Append("\"topSpikes\":[");
+            if (topSpikes != null)
+            {
+                for (int i = 0; i < topSpikes.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    FrameSpikeRecord sp = topSpikes[i];
+                    sb.Append("{\"frame\":").Append(sp.FrameNumber)
+                      .Append(",\"sec\":").Append(Fmt(sp.ElapsedSec))
+                      .Append(",\"frameMs\":").Append(Fmt(sp.FrameMs))
+                      .Append(",\"gameMs\":").Append(Fmt(sp.CpuGameMs))
+                      .Append(",\"renderMs\":").Append(Fmt(sp.CpuRenderMs))
+                      .Append(",\"gpuMs\":").Append(Fmt(sp.GpuMs))
+                      .Append(",\"medMs\":").Append(Fmt(sp.RollingMedianMs))
+                      .Append(",\"abs\":").Append(sp.IsAbsolute ? "true" : "false")
+                      .Append(",\"rel\":").Append(sp.IsRelative ? "true" : "false")
+                      .Append(",\"gc\":").Append(sp.GcOccurred ? "true" : "false")
+                      .Append(",\"gcNonGen\":").Append(sp.GcNonGenerational ? "true" : "false")
+                      .Append(",\"phase\":\"").Append(EscapeJson(sp.TopPhaseName))
+                      .Append("\",\"phaseMs\":").Append(Fmt(sp.TopPhaseMs))
+                      .Append(",\"sys\":\"").Append(EscapeJson(sp.TopSystemName))
+                      .Append("\",\"asm\":\"").Append(EscapeJson(sp.TopSystemAssembly))
+                      .Append("\",\"isMod\":").Append(sp.TopSystemIsMod ? "true" : "false")
+                      .Append(",\"sysMs\":").Append(Fmt(sp.TopSystemMs))
+                      .Append('}');
+                }
+            }
+            sb.Append("],\"topMods\":");
             AppendJsonEntries(sb, profiler != null ? profiler.TopMods : null);
             sb.Append(",\"topVanilla\":");
             AppendJsonEntries(sb, profiler != null ? profiler.TopVanilla : null);

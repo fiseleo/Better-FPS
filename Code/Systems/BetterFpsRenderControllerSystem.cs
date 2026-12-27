@@ -77,6 +77,10 @@ namespace BetterFPS.Systems
         private bool _appliedGraphicsVSyncFalse;
         private bool _origVegetationEnabled;
         private bool _hadAppliedOverrides;
+        private PerformancePreset _cachedPresetEnum = (PerformancePreset)(-1);
+        private string _cachedPresetName = string.Empty;
+        private ShaderQualityTier _cachedShaderTierEnum = (ShaderQualityTier)(-1);
+        private string _cachedShaderTierName = string.Empty;
         private int _appliedShaderTier = -1;
         private float _appliedShadowDistanceScale = -1f;
         private int _appliedShadowCascades = -1;
@@ -231,7 +235,13 @@ namespace BetterFPS.Systems
 
         private void SyncStaticSettings(BetterFpsSettings s)
         {
-            BetterFpsRuntimeState.ProfilerEnabled = s.EnableLiveProfiler;
+            ProfilerMode mode = s.EnableLiveProfiler ? ProfilerMode.Full : s.ActiveProfilerMode;
+            if (!s.EnableLiveProfiler && mode == ProfilerMode.Full)
+                mode = ProfilerMode.Standard;
+            BetterFpsRuntimeState.ActiveProfilerMode = mode;
+            BetterFpsRuntimeState.ProfilerEnabled = mode == ProfilerMode.Full;
+            BetterFpsRuntimeState.ActiveMemoryMode = s.MemoryMode;
+            BetterFpsRuntimeState.EnableAdaptiveIncrementalGc = s.EnableAdaptiveIncrementalGc;
             BetterFpsRuntimeState.ProfilerSpikeThresholdMs = s.ProfilerSpikeThresholdMs;
             BetterFpsRuntimeState.ThrottleVisualSystems = s.ThrottleNonCriticalVisualSystems;
             BetterFpsRuntimeState.FixShadowCullingResolutionBug = s.FixShadowCullingResolutionBug;
@@ -252,8 +262,18 @@ namespace BetterFPS.Systems
             BetterFpsRuntimeState.EnableAvx2SimKernels = s.EnableAvx2SimKernels;
             BetterFpsRuntimeState.EnableVanillaUiThrottling = s.EnableVanillaUiThrottling;
             BetterFpsRuntimeState.JobWorkerReserveThreads = MathUtil.Clamp(s.JobWorkerReserveThreads, 0, 4);
-            BetterFpsRuntimeState.ActivePresetLabel = s.ActivePreset.ToString();
-            BetterFpsRuntimeState.ActiveShaderTierLabel = s.ShaderQualityTier.ToString();
+            if (s.ActivePreset != _cachedPresetEnum)
+            {
+                _cachedPresetEnum = s.ActivePreset;
+                _cachedPresetName = s.ActivePreset.ToString();
+            }
+            if (s.ShaderQualityTier != _cachedShaderTierEnum)
+            {
+                _cachedShaderTierEnum = s.ShaderQualityTier;
+                _cachedShaderTierName = s.ShaderQualityTier.ToString();
+            }
+            BetterFpsRuntimeState.ActivePresetLabel = _cachedPresetName;
+            BetterFpsRuntimeState.ActiveShaderTierLabel = _cachedShaderTierName;
 
             int waterInterval = s.WaterGpuSimInterval + BetterFpsRuntimeState.GovernorWaterIntervalDelta;
             BetterFpsRuntimeState.EffectiveWaterGpuSimInterval = MathUtil.Clamp(waterInterval, 1, 8);
@@ -834,10 +854,13 @@ namespace BetterFPS.Systems
             }
 
             var graphics = SharedSettings.instance?.graphics;
-            if (graphics != null && _appliedGraphicsVSyncFalse && _hasCapturedOriginalQuality)
+            if (graphics != null && _hasCapturedOriginalQuality)
             {
-                graphics.vSync = _origGraphicsVSync;
-                _appliedGraphicsVSyncFalse = false;
+                if (_appliedGraphicsVSyncFalse)
+                {
+                    graphics.vSync = _origGraphicsVSync;
+                    _appliedGraphicsVSyncFalse = false;
+                }
             }
             var shadows = graphics?.GetQualitySetting<ShadowsQualitySettings>();
             if (shadows != null)

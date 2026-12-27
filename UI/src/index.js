@@ -454,9 +454,9 @@ function BetterFpsDashboard() {
               {
                 type: "button",
                 onClick: () => safeTrigger("toggleProfiler"),
-                style: actionBtn(d.profiler ? "rgba(34,197,94,0.3)" : "rgba(255,255,255,0.08)")
+                style: actionBtn(d.profMode === "Full" ? "rgba(34,197,94,0.3)" : (d.profMode === "Standard" ? "rgba(56,189,248,0.28)" : "rgba(255,255,255,0.08)"))
               },
-              `${L("Profiler", "\u5256\u6790\u5668")}: ${d.profiler ? "ON" : "OFF"}`
+              `${L("Mode", "\u6a21\u5f0f")}: ${d.profMode || "Standard"}`
             ),
             React.createElement("button", { type: "button", onClick: () => safeTrigger("resetProfiler"), style: actionBtn() }, L("Reset", "\u91cd\u7f6e")),
             React.createElement("button", { type: "button", onClick: () => safeTrigger("exportReport"), style: actionBtn("rgba(56,189,248,0.28)") }, L("Export Report", "\u532f\u51fa\u5831\u544a"))
@@ -473,6 +473,11 @@ function BetterFpsDashboard() {
               React.createElement("span", { style: { width: "32rem" } }, "SPK")
             )
           ),
+          React.createElement(SystemTable, {
+            title: L(`Top 1% Low Spikes (Dual: ${d.dualSpk || 0} | GC: ${d.gcSpk || 0})`, `1% Low \u5c16\u5cf0\u6b78\u56e0 (\u96d9\u6a19: ${d.dualSpk || 0} | GC: ${d.gcSpk || 0})`),
+            rows: d.topSpikes,
+            emptyText: L("No spikes recorded yet.", "\u5c1a\u7121\u7570\u5e38\u5c16\u5cf0\u7d00\u9304\u3002")
+          }),
           React.createElement(SystemTable, {
             title: L("Top Mod Systems", "\u7b2c\u4e09\u65b9\u6a21\u7d44\u8017\u6642\u6392\u884c"),
             rows: d.mods,
@@ -538,7 +543,15 @@ function BetterFpsDashboard() {
           React.createElement(StatusRow, { label: L("Pressure Warning", "\u58d3\u529b\u8b66\u544a"), value: d.memWarn ? "HIGH" : "OK", color: d.memWarn ? "#f87171" : "#4ade80" }),
           React.createElement(StatusRow, { label: L("Unload Pulse Active", "\u5378\u8f09\u8108\u885d\u72c0\u614b"), value: d.memPulse ? "PULSING" : "IDLE", color: d.memPulse ? "#fbbf24" : "#94a3b8" }),
           React.createElement(StatusRow, { label: L("Total Unload Pulses", "\u7d2f\u8a08\u5378\u8f09\u6b21\u6578"), value: `${d.memPulses || 0}` }),
-          React.createElement(StatusRow, { label: L("Incremental GC Slice", "\u6f38\u9032\u5f0f GC \u6642\u9593\u7247"), value: `${num(d.gcSlice, 2)} ms` }),
+          React.createElement(StatusRow, { label: L("Memory Mode", "\u8a18\u61b6\u9ad4\u6a21\u5f0f"), value: d.memMode || "Balanced", color: "#93c5fd" }),
+          React.createElement(StatusRow, { label: L("VT CPU Cache", "VT CPU \u5feb\u53d6"), value: `${d.vtApp || 0} / ${d.vtOrig || 0} MB` }),
+          React.createElement(StatusRow, { label: L("Async Upload", "\u975e\u540c\u6b65\u4e0a\u50b3"), value: `${d.upSlice || 0} ms | ${d.upPers ? "Persist" : "NoPersist"}${d.mipDisc ? " | DropMip" : ""}` }),
+          React.createElement(StatusRow, { label: L("UI Image Cleanups", "UI \u5716\u7247\u5feb\u53d6\u6e05\u7406"), value: `${d.uiClean || 0} (${num(d.uiRecMb, 1)} MB)` }),
+          React.createElement(StatusRow, { label: L("Adaptive GC", "\u81ea\u9069\u61c9\u589e\u91cf GC"), value: d.agcOff ? "AUTO-OFF (P99)" : `${d.agcCalls || 0} calls${d.gcNonGen ? " (Boehm)" : ""}`, color: d.agcOff ? "#fbbf24" : "#4ade80" }),
+          React.createElement(StatusRow, { label: L("Dual Spikes / GC", "\u96d9\u6a19\u5c16\u5cf0 / GC"), value: `${d.dualSpk || 0} / ${d.gcSpk || 0}`, color: (d.dualSpk || 0) > 0 ? "#fb923c" : "#4ade80" }),
+          React.createElement(StatusRow, { label: L("Incremental GC Slice", "\u6f38\u9032\u5f0f GC \u6642\u9593\u7247"), value: `${num(d.gcSlice, 2)} / ${num(d.gcOrigSlice || 3, 2)} ms` }),
+          React.createElement(StatusRow, { label: L("GC Events / Max", "GC \u6b21\u6578 / \u6700\u5927\u8017\u6642"), value: `${d.gcEv || 0} (${num(d.gcMaxMs, 1)} ms)`, color: (d.gcMaxMs || 0) > 33 ? "#fb923c" : "#93c5fd" }),
+          React.createElement(StatusRow, { label: L("Managed Heap / Alloc", "\u8a17\u7ba1\u5806\u758a / \u914d\u7f6e\u7387"), value: `${num(d.mHeap, 0)} MB (${num(d.mAllocRate, 1)} MB/s)` }),
           React.createElement(StatusRow, { label: L("Frame Spikes (>=50ms)", "\u5e40\u5361\u9813\u5c16\u5cf0"), value: `${d.spikes || 0}`, color: (d.spikes || 0) > 0 ? "#fb923c" : "#4ade80" })
         )
     )
