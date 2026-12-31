@@ -647,6 +647,25 @@ namespace BetterFPS.Domain
         }
     }
 
+    /// <summary>
+    /// Avoids multiplicative double-throttling on vanilla systems already paced by compatible
+    /// simulation mods (such as Big City Performance's CountPace patch).
+    /// </summary>
+    public static class ExternalThrottleCompatPolicy
+    {
+        public const string BigCityPerformanceHarmonyId = "TevBenji.BigCityPerformance";
+
+        public static bool ShouldYieldLateSimThrottle(string systemFullName, bool bigCityCountPaceActive)
+        {
+            if (!bigCityCountPaceActive || string.IsNullOrEmpty(systemFullName))
+                return false;
+
+            return string.Equals(systemFullName, "Game.Simulation.CountHouseholdDataSystem", StringComparison.Ordinal)
+                || string.Equals(systemFullName, "Game.Simulation.CountCompanyDataSystem", StringComparison.Ordinal)
+                || string.Equals(systemFullName, "Game.Simulation.CountResidentialPropertySystem", StringComparison.Ordinal);
+        }
+    }
+
     public static class JobWorkerPolicy
     {
         public static int ComputeTargetWorkerCount(int defaultWorkers, int maxWorkers, int reserveThreads)

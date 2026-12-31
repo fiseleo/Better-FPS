@@ -77,6 +77,11 @@ Tested on **AMD Ryzen 5 5600X (6C/12T) · NVIDIA RTX 5070 12GB · 24GB RAM · 25
 - **Root-Cause Engine Fixes**: Hardcoded `2048f` shadow resolution fix, safe Motion Vector gating, `WaterSystem.OnSimulateGPU` throttling, and zoom/motion LOD curve in `BatchDataSystem.GetLevelOfDetail`.
 - **Bilingual UI**: Draggable in-game FPS pill and 4-tab dashboard (`Overview`, `Profiler`, `Pipeline`, `Memory`) plus Options UI in `en-US` and `zh-HANT`.
 
+## Compatibility
+
+- **Third-Party Mods**: Better FPS strictly excludes third-party mod assemblies from throttling and AVX2 hooks.
+- **Big City Performance (`TevBenji/Big-City-Performance`)**: Compatible. Better FPS handles rendering/GPU/frame-pacing/VRAM/GC and AVX2 dense-grid kernels, while Big City Performance handles route deadlines and citizen dormancy. When Big City Performance's `CountPace` patch is active, Better FPS automatically avoids double-throttling `CountHouseholdDataSystem`, `CountCompanyDataSystem`, and `CountResidentialPropertySystem`. If you prioritize simulation speed over FPS cap in mega-cities, lower `Target FPS` or disable `Decouple Sim Pacing` in Better FPS, and keep `Extra simulation steps` off in Big City Performance while `Decouple Sim Pacing` is enabled.
+
 ## Build & Test
 
 ```powershell

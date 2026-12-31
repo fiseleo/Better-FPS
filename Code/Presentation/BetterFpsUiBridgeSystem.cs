@@ -180,7 +180,9 @@ namespace BetterFPS.Presentation
         {
             _sb.Length = 0;
             FrameStatsSummary fs = BetterFpsRuntimeState.LatestFrameSummary;
-            string locale = _settings != null ? LocalizationCatalog.NormalizeLocale(_settings.CurrentLocale) : "zh-HANT";
+            string locale = _settings != null
+                ? LocalizationCatalog.NormalizeLocale(_settings.CurrentLocale)
+                : LocalizationCatalog.NormalizeLocale(Mod.CurrentLocale);
 
             _sb.Append('{');
             AppendBool("enabled", BetterFpsRuntimeState.ModEnabled, true);

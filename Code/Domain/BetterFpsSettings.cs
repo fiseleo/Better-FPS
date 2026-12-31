@@ -313,7 +313,7 @@ namespace BetterFPS
 
         public override void SetDefaults()
         {
-            CurrentLocale = "zh-HANT";
+            CurrentLocale = ResolveDefaultLocale();
             EnableMod = true;
             ShowHudOverlay = true;
             ActiveProfilerMode = ProfilerMode.Standard;
@@ -417,6 +417,19 @@ namespace BetterFPS
         {
             CurrentLocale = LocalizationCatalog.NormalizeLocale(value);
             Mod.SetCurrentLocale(CurrentLocale);
+        }
+
+        private static string ResolveDefaultLocale()
+        {
+            try
+            {
+                string activeLocale = Game.SceneFlow.GameManager.instance?.localizationManager?.activeLocaleId;
+                return LocalizationCatalog.NormalizeLocale(activeLocale);
+            }
+            catch
+            {
+                return "en-US";
+            }
         }
 
         public void OnActivePresetSet(PerformancePreset value)

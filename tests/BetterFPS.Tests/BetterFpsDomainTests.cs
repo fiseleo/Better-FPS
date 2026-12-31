@@ -1439,6 +1439,17 @@ namespace BetterFPS.Tests
         }
 
         [Fact]
+        public void ExternalThrottleCompatPolicy_YieldsCountSystemsOnlyWhenBigCityCountPaceActive()
+        {
+            Assert.False(ExternalThrottleCompatPolicy.ShouldYieldLateSimThrottle("Game.Simulation.CountHouseholdDataSystem", false));
+            Assert.False(ExternalThrottleCompatPolicy.ShouldYieldLateSimThrottle("Game.Simulation.WindSimulationSystem", true));
+
+            Assert.True(ExternalThrottleCompatPolicy.ShouldYieldLateSimThrottle("Game.Simulation.CountHouseholdDataSystem", true));
+            Assert.True(ExternalThrottleCompatPolicy.ShouldYieldLateSimThrottle("Game.Simulation.CountCompanyDataSystem", true));
+            Assert.True(ExternalThrottleCompatPolicy.ShouldYieldLateSimThrottle("Game.Simulation.CountResidentialPropertySystem", true));
+        }
+
+        [Fact]
         public void LocalizationFiles_HaveExactKeyParity()
         {
             string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
