@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using BetterFPS.Domain;
+using BetterFPS.Infrastructure;
 using BetterFPS.Systems;
 using Game;
+using HarmonyLib;
 using Unity.Entities;
 
 namespace BetterFPS.Patches
@@ -141,6 +144,8 @@ namespace BetterFPS.Patches
         private static bool _frameTopSysIsMod;
         private static double _frameTopSysMs;
         private static double _nextRebalanceTimeSec = 10.0;
+        private static bool _checkedBigCityCompat;
+        private static bool _bigCityCountPaceActive;
 
         private static readonly HashSet<string> SafeVisualThrottleNames = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -297,6 +302,8 @@ namespace BetterFPS.Patches
             _activeLateSim2Stride = 0;
             _phaseDepth = 0;
             _nextRebalanceTimeSec = 10.0;
+            _checkedBigCityCompat = false;
+            _bigCityCountPaceActive = false;
         }
 
         public static void BeginPhase(SystemUpdatePhase phase)
@@ -538,7 +545,13 @@ namespace BetterFPS.Patches
             if (!isMod)
             {
                 if (LateGameSimTier1Names.Contains(fullName))
-                    cat = ThrottleCategory.LateSimTier1;
+                {
+                    if (!ExternalThrottleCompatPolicy.ShouldYieldLateSimThrottle(fullName, true) ||
+                        !IsBigCityCountPaceActive(type))
+                    {
+                        cat = ThrottleCategory.LateSimTier1;
+                    }
+                }
                 else if (LateGameSimTier2Names.Contains(fullName))
                     cat = ThrottleCategory.LateSimTier2;
                 else if (SafeVanillaUiThrottleNames.Contains(fullName))
@@ -577,6 +590,39 @@ namespace BetterFPS.Patches
 
             Entries[system] = entry;
             return entry;
+        }
+
+        private static bool IsBigCityCountPaceActive(Type systemType)
+        {
+            if (_checkedBigCityCompat)
+                return _bigCityCountPaceActive;
+
+            _checkedBigCityCompat = true;
+            try
+            {
+                MethodInfo onUpdate = AccessTools.DeclaredMethod(systemType, "OnUpdate");
+                HarmonyLib.Patches patches = onUpdate != null ? Harmony.GetPatchInfo(onUpdate) : null;
+                if (patches?.Prefixes != null)
+                {
+                    for (int i = 0; i < patches.Prefixes.Count; i++)
+                    {
+                        if (string.Equals(
+                            patches.Prefixes[i].owner,
+                            ExternalThrottleCompatPolicy.BigCityPerformanceHarmonyId,
+                            StringComparison.Ordinal))
+                        {
+                            _bigCityCountPaceActive = true;
+                            ModDiagnostics.Info("Detected Big City Performance CountPace; yielding Better FPS throttling on Count* systems.");
+                            break;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return _bigCityCountPaceActive;
         }
 
         private static bool ShouldSkipEntry(SystemTrackEntry entry)

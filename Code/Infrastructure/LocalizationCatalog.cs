@@ -38,7 +38,7 @@ namespace BetterFPS.Infrastructure
         public static string NormalizeLocale(string locale)
         {
             if (string.IsNullOrWhiteSpace(locale))
-                return "zh-HANT";
+                return "en-US";
             if (locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
                 return "zh-HANT";
             return "en-US";
